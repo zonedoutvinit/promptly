@@ -251,9 +251,6 @@ export default function App() {
     messages,
     isLoading,
     sendMessage,
-    model,
-    setModel,
-    availableModels,
     fetchModels,
     sessions,
     currentSessionId,
@@ -287,6 +284,16 @@ export default function App() {
 
   const isModalBlocking = isPreprocessing || Boolean(pendingDoc);
 
+  const visibleSessions = useMemo(
+    () => sessions.filter((s) => s.messages && s.messages.length > 0),
+    [sessions],
+  );
+
+  const handleCloseWorkspaceInspect = useCallback(() => {
+    setIsWorkspaceInspectMode(false);
+    setInspectedArtifactId(null);
+  }, []);
+
   // Register OCR and Audio adapter chains once
   useEffect(() => {
     setOcrEngineAdapter(
@@ -308,7 +315,7 @@ export default function App() {
   }, []);
 
   const openNormalizedInCanvas = useCallback(
-    (doc: NormalizedDocument) => {
+    async (doc: NormalizedDocument) => {
       const trimmed = doc.content.trim();
       const fallbackWarningContent =
         !trimmed && doc.warnings.length > 0
@@ -318,16 +325,24 @@ export default function App() {
       const finalContent = trimmed || fallbackWarningContent;
       if (!finalContent) return;
 
-      createWorkspaceArtifact?.(
+      await createWorkspaceArtifact?.(
         doc.suggestedTitle,
         doc.language,
         finalContent,
         "user",
       );
       setIsWorkspaceInspectMode(true);
+      await waitForNextPaint();
     },
     [createWorkspaceArtifact],
   );
+
+  const waitForNextPaint = () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => resolve());
+      });
+    });
 
   const handleChoosePendingCanvas = useCallback(() => {
     if (!pendingDoc) return;
@@ -362,6 +377,8 @@ export default function App() {
           : "Converting HTML to Markdown...",
       );
       setIsPreprocessing(true);
+      await waitForNextPaint();
+
       try {
         const doc = await htmlToMarkdown({
           kind: "html",
@@ -371,7 +388,7 @@ export default function App() {
           sourceName: payload.file?.name,
           sourceUrl: payload.sourceUrl,
         });
-        openNormalizedInCanvas(doc);
+        await openNormalizedInCanvas(doc);
       } finally {
         setIsPreprocessing(false);
       }
@@ -890,7 +907,7 @@ export default function App() {
       <Sidebar
         isOpen={isSidebarOpen}
         setIsOpen={setIsSidebarOpen}
-        sessions={sessions}
+        sessions={visibleSessions}
         currentSessionId={currentSessionId}
         onSelectSession={handleSidebarSelectSession}
         onSelectArtifact={handleSidebarSelectArtifact}
@@ -924,6 +941,7 @@ export default function App() {
                 onRegenerateFromCheckpoint={onRegenerateFromCheckpoint}
                 forceWorkspaceOpen={isWorkspaceInspectMode}
                 inspectedArtifactId={inspectedArtifactId}
+                onCloseWorkspaceInspect={handleCloseWorkspaceInspect}
               />
 
               <footer className="p-3 max-w-3xl w-full mx-auto space-y-4 shrink-0 bg-theme-bg animate-in slide-in-from-bottom-4 duration-300">

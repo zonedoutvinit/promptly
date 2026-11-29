@@ -18,6 +18,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
   onRegenerateFromCheckpoint,
   forceWorkspaceOpen = false,
   inspectedArtifactId = null,
+  onCloseWorkspaceInspect,
 }) => {
   const {
     currentSessionId,
@@ -219,7 +220,13 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               updateWorkspaceArtifact?.(updated);
             }}
             onDeleteArtifact={(id) => {
+              const closingLastInZeroChat =
+                artifacts.length === 1 && messages.length === 0;
               deleteWorkspaceArtifact?.(id);
+              if (closingLastInZeroChat) {
+                setWorkspaceEnabled?.(false);
+                onCloseWorkspaceInspect?.();
+              }
             }}
             onSelectionChange={(sel: SelectionRange | null) => {
               setActiveWorkspaceSelection?.(sel);
@@ -227,6 +234,7 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
             onCloseWorkspace={() => {
               clearHighlightedCitation?.();
               setWorkspaceEnabled?.(false);
+              onCloseWorkspaceInspect?.();
             }}
           />
         </aside>

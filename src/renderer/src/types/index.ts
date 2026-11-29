@@ -329,6 +329,7 @@ export interface ChatWindowProps {
   ) => void;
   forceWorkspaceOpen?: boolean;
   inspectedArtifactId?: string | null;
+  onCloseWorkspaceInspect?: () => void;
 }
 
 export interface WorkspaceCanvasProps {
