@@ -1,3 +1,4 @@
+//src/main/index.ts
 import { app, BrowserWindow, ipcMain, dialog, safeStorage } from "electron";
 import { execFile } from "child_process";
 import { promisify } from "util";
@@ -5,6 +6,12 @@ import path from "path";
 import fs from "fs";
 import os from "os";
 import { autoUpdater } from "electron-updater";
+import type { SandboxRunRequest } from "../shared/types";
+import {
+  cancelSandboxRun,
+  probeSandboxToolchains,
+  runSandboxCode,
+} from "./sandboxRunner";
 
 const execFileAsync = promisify(execFile);
 
@@ -433,6 +440,16 @@ ipcMain.handle("crypto:decrypt", async (_, encryptedBase64: string) => {
     throw new Error(`Decryption failed: ${error.message}`);
   }
 });
+
+ipcMain.handle("sandbox:probe", async () => probeSandboxToolchains());
+
+ipcMain.handle("sandbox:run", async (_event, request: SandboxRunRequest) =>
+  runSandboxCode(request),
+);
+
+ipcMain.handle("sandbox:cancel", async (_event, runId: string) =>
+  cancelSandboxRun(runId),
+);
 
 app.whenReady().then(() => {
   setupLinuxAppImageEnvironment();

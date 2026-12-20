@@ -1,5 +1,6 @@
 // src/components/ChatWindow.tsx
 import {
+  extractCodeFence,
   sanitizeChatStreamText,
   unwrapProseMarkdownFence,
 } from "@renderer/utils/streamSanitizers";
@@ -9,6 +10,10 @@ import { LoadingDots } from "./LoadingDots";
 import { ObservedMessageItem } from "./ObservedMessageItem";
 import { WorkspaceCanvas } from "./WorkspaceCanvas";
 import { ChatWindowProps, SelectionRange } from "@renderer/types";
+import {
+  loadPersistedEngineSettings,
+  requestSilentProviderFix,
+} from "@renderer/utils/sandboxRetryLoop";
 
 export const ChatWindow: React.FC<ChatWindowProps> = ({
   messages,
@@ -235,6 +240,36 @@ export const ChatWindow: React.FC<ChatWindowProps> = ({
               clearHighlightedCitation?.();
               setWorkspaceEnabled?.(false);
               onCloseWorkspaceInspect?.();
+            }}
+            onRequestSandboxFix={async (prompt, signal) => {
+              const settings = loadPersistedEngineSettings();
+              const provider = settings?.currentProvider;
+              const config = provider ? settings?.providers?.[provider] : null;
+              if (!provider || !config?.baseUrl) return null;
+
+              let apiKey: string | undefined;
+              if (config.encryptedApiKey && window.electronAPI?.decrypt) {
+                apiKey = await window.electronAPI
+                  .decrypt(config.encryptedApiKey)
+                  .catch(() => undefined);
+              }
+
+              const activeSession = useChatStore
+                .getState()
+                .sessions?.find((s) => s.id === currentSessionId);
+
+              const reply = await requestSilentProviderFix({
+                provider,
+                baseUrl: config.baseUrl,
+                model: activeSession?.model,
+                apiKey,
+                prompt,
+                signal,
+              });
+              if (!reply) return null;
+
+              const lang = currentCanvasArtifact?.language || "text";
+              return extractCodeFence(reply, lang);
             }}
           />
         </aside>

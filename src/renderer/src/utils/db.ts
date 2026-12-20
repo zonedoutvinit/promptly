@@ -1,3 +1,4 @@
+//src/renderer/src/utils/db.ts
 import {
   ChatSession,
   RagChunk,
