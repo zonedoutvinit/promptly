@@ -1,5 +1,5 @@
 // src/utils/exporter.ts
-import { ChatSession } from "./db";
+import { ChatSession } from "@renderer/types";
 
 /**
  * Compiles a chat session into a beautifully formatted Markdown Document ledger.

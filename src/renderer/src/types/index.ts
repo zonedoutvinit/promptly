@@ -329,6 +329,7 @@ export interface ChatWindowProps {
   ) => void;
   forceWorkspaceOpen?: boolean;
   inspectedArtifactId?: string | null;
+  onCloseWorkspaceInspect?: () => void;
 }
 
 export interface WorkspaceCanvasProps {
@@ -350,6 +351,10 @@ export interface WorkspaceCanvasProps {
   onSelectionChange?: (selection: SelectionRange | null) => void;
   onCloseWorkspace: () => void;
   extraToolbarActions?: React.ReactNode;
+  onRequestSandboxFix?: (
+    prompt: string,
+    signal?: AbortSignal,
+  ) => Promise<string | null>;
 }
 
 export interface SettingsModalProps {
@@ -364,4 +369,48 @@ export interface WelcomeModalProps {
 export interface LoadingDotsProps {
   className?: string;
   dotClassName?: string;
+}
+
+// ============================================================================
+// SANDBOX & EXECUTION (re-exported from src/shared/types.ts)
+// ============================================================================
+export type {
+  SandboxLanguage,
+  SandboxExecutionMode,
+  SandboxErrorKind,
+  SandboxToolchainInfo,
+  SandboxRunRequest,
+  SandboxRunResult,
+  SandboxRetryAttempt,
+  SandboxRetryOutcome,
+} from "../../../shared/types";
+
+export const LANGUAGE_EXECUTION_MODE: Record<
+  WorkspaceLanguage,
+  import("../../../shared/types").SandboxExecutionMode
+> = {
+  python: "executable",
+  javascript: "executable",
+  typescript: "executable",
+  rust: "executable",
+  go: "executable",
+  sql: "executable",
+
+  bash: "non-executable",
+  json: "non-executable",
+
+  html: "previewable",
+  css: "previewable",
+  markdown: "previewable",
+  jsx: "previewable",
+  tsx: "previewable",
+};
+
+export function isHostExecutableLanguage(
+  language: string,
+): language is import("../../../shared/types").SandboxLanguage {
+  return (
+    language in LANGUAGE_EXECUTION_MODE &&
+    LANGUAGE_EXECUTION_MODE[language as WorkspaceLanguage] === "executable"
+  );
 }

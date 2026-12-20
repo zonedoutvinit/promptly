@@ -1302,9 +1302,25 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   createNewSession: () => {
+    const { currentSessionId, messages, artifacts } = get();
+    const isUnpersistedDraft =
+      messages.length === 0 &&
+      (!currentSessionId || currentSessionId.startsWith("draft-"));
+
+    if (isUnpersistedDraft) {
+      // Discard any unchatted draft artifacts from DB/RAG before resetting
+      for (const art of artifacts) {
+        void deleteArtifactFromDB(art.id).catch(() => {});
+        void deleteRagDocumentFromDB(`artifact-${art.id}`).catch(() => {});
+      }
+    }
+
     set({
       currentSessionId: null,
       messages: [],
+      artifacts: [],
+      activeArtifactId: null,
+      workspaceEnabled: false,
       isLoading: false,
     });
   },
@@ -1754,18 +1770,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     content = "",
     source = "user",
   ) => {
+    // Keep draft artifacts under a temporary ID until the user sends a message
     let sessionId = get().currentSessionId;
     if (!sessionId) {
-      sessionId = crypto.randomUUID();
-      const newSession: ChatSession = {
-        id: sessionId,
-        title: title,
-        model: get().model || "",
-        messages: [],
-        updatedAt: Date.now(),
-      };
-      await saveSession(newSession);
-      await get().loadSessionsFromStorage();
+      sessionId = `draft-${crypto.randomUUID()}`;
       set({ currentSessionId: sessionId });
     }
 
@@ -1838,15 +1846,26 @@ export const useChatStore = create<ChatState>((set, get) => ({
   deleteWorkspaceArtifact: async (id: string) => {
     await deleteArtifactFromDB(id);
     await deleteRagDocumentFromDB(`artifact-${id}`).catch(() => {});
-    set((state) => {
-      const remaining = state.artifacts.filter((a) => a.id !== id);
-      return {
-        artifacts: remaining,
-        activeArtifactId:
-          state.activeArtifactId === id
-            ? remaining[remaining.length - 1]?.id || null
-            : state.activeArtifactId,
-      };
+
+    const { artifacts, activeArtifactId, currentSessionId, messages } = get();
+    const remaining = artifacts.filter((a) => a.id !== id);
+    const isDraftWithNoChat =
+      messages.length === 0 &&
+      (!currentSessionId || currentSessionId.startsWith("draft-"));
+
+    // Reset draft session & close workspace when the last file is closed before chatting
+    set({
+      artifacts: remaining,
+      activeArtifactId:
+        activeArtifactId === id
+          ? remaining[remaining.length - 1]?.id || null
+          : activeArtifactId,
+      ...(remaining.length === 0 && isDraftWithNoChat
+        ? {
+            currentSessionId: null,
+            workspaceEnabled: false,
+          }
+        : {}),
     });
   },
 

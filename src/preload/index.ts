@@ -1,35 +1,13 @@
+//src/preload/index.ts
 import { contextBridge, ipcRenderer } from "electron";
-import type { ElectronAPI } from "../shared/types";
+import type {
+  AudioTranscribePayload,
+  ElectronAPI,
+  SandboxRunRequest,
+  SystemOcrPayload,
+} from "../shared/types";
 
-export interface SystemOcrPayload {
-  bytes: Uint8Array;
-  mimeType?: string;
-}
-
-export interface SystemOcrResult {
-  text: string;
-  confidence?: number;
-  note?: string;
-}
-
-export interface AudioTranscribePayload {
-  bytes: Uint8Array;
-  mimeType?: string;
-  fileName?: string;
-}
-
-export interface AudioTranscribeResult {
-  text: string;
-  confidence?: number;
-  note?: string;
-}
-
-const electronAPI: ElectronAPI & {
-  ocrSystem?: (payload: SystemOcrPayload) => Promise<SystemOcrResult>;
-  transcribeAudio?: (
-    payload: AudioTranscribePayload,
-  ) => Promise<AudioTranscribeResult>;
-} = {
+const electronAPI: ElectronAPI = {
   search: (query: string) => ipcRenderer.invoke("perform-search", query),
   encrypt: (text: string) => ipcRenderer.invoke("crypto:encrypt", text),
   decrypt: (cipherText: string) =>
@@ -38,6 +16,11 @@ const electronAPI: ElectronAPI & {
     ipcRenderer.invoke("ocr:system", payload),
   transcribeAudio: (payload: AudioTranscribePayload) =>
     ipcRenderer.invoke("audio:transcribe", payload),
+  probeSandboxToolchains: () => ipcRenderer.invoke("sandbox:probe"),
+  runSandboxCode: (request: SandboxRunRequest) =>
+    ipcRenderer.invoke("sandbox:run", request),
+  cancelSandboxRun: (runId: string) =>
+    ipcRenderer.invoke("sandbox:cancel", runId),
 };
 
 contextBridge.exposeInMainWorld("electronAPI", electronAPI);

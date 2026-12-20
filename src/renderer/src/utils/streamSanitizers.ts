@@ -234,3 +234,29 @@ export const stripHallucinatedArtifactTags = (input: string): string => {
     .replace(/^```(?:xml|html|markdown|text|python)?\s*$/gim, "")
     .replace(/^```\s*$/gim, "");
 };
+
+export function extractCodeFence(raw: string, language: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+
+  // Also handle if the model wrapped the fix in <artifact_create> or <replace>
+  const unwrappedTags = scrubArtifactMarkup(
+    stripHallucinatedArtifactTags(trimmed),
+  ).trim();
+
+  const escapedLang = language.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const specific = new RegExp(
+    `^\`\`\`${escapedLang}\\s*\\n([\\s\\S]*?)\\n\`\`\`$`,
+    "i",
+  ).exec(unwrappedTags);
+  if (specific?.[1] !== undefined) {
+    return specific[1].trim();
+  }
+
+  const generic = /^```[a-zA-Z0-9_-]*\s*\n([\s\S]*?)\n```$/.exec(unwrappedTags);
+  if (generic?.[1] !== undefined) {
+    return generic[1].trim();
+  }
+
+  return unwrappedTags;
+}
