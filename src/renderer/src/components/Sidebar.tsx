@@ -1,27 +1,17 @@
 // src/components/Sidebar.tsx
-import React, { useState, useEffect, useRef } from "react";
-import {
-  Plus,
-  X,
-  Trash2,
-  Settings,
-  FileText,
-  Braces,
-  MoreVertical,
-} from "lucide-react";
-import { SettingsModal } from "./SettingsModal";
-import { ChatSession } from "@renderer/utils/db";
 import { exportToJSON, exportToMarkdown } from "@renderer/utils/exporter";
-
-interface SidebarProps {
-  isOpen: boolean;
-  setIsOpen: (open: boolean) => void;
-  sessions: ChatSession[];
-  currentSessionId: string | null;
-  onSelectSession: (id: string) => void;
-  onDeleteSession: (id: string) => void;
-  onNewChat: () => void;
-}
+import {
+  Braces,
+  FileText,
+  MoreVertical,
+  Plus,
+  Settings,
+  Trash2,
+  X,
+} from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { SettingsModal } from "./SettingsModal";
+import { ChatSession, SidebarProps } from "@renderer/types";
 
 export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
@@ -29,6 +19,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   sessions,
   currentSessionId,
   onSelectSession,
+  onSelectArtifact,
   onDeleteSession,
   onNewChat,
 }) => {
@@ -57,6 +48,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     setActiveMenuSessionId(
       activeMenuSessionId === sessionId ? null : sessionId,
     );
+  };
+
+  const handleRowClick = (session: ChatSession) => {
+    onSelectSession(session.id);
+
+    // If the session carries an artifact ID in metadata/shape, pass it through for inspection
+    const maybeArtifactId = (session as ChatSession & { artifactId?: string })
+      .artifactId;
+    if (maybeArtifactId && onSelectArtifact) {
+      onSelectArtifact(maybeArtifactId);
+    }
   };
 
   return (
@@ -106,7 +108,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               return (
                 <div
                   key={session.id}
-                  onClick={() => onSelectSession(session.id)}
+                  onClick={() => handleRowClick(session)}
                   className={`group relative flex items-center justify-between px-3 py-2.5 rounded-xl cursor-pointer transition text-xs font-medium border ${
                     isActive
                       ? "bg-theme-panel text-theme-accent border-theme-border/80 shadow-xs"
