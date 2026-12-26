@@ -25,6 +25,7 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
   // Sandboxed local UI states for this message instance explicitly
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState("");
+  const [isThinkingOpen, setIsThinkingOpen] = useState(false);
 
   const [isTuning, setIsTuning] = useState(false);
   // Tracks if the dropdown opens above or below the cog
@@ -352,7 +353,10 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
         <div className="prose prose-invert prose-sm max-w-none text-theme-text leading-relaxed text-left w-full overflow-hidden break-all">
           {msg.thinking && (
             <details
-              open={!msg.content || msg.content.trim().length === 0}
+              open={isThinkingOpen}
+              onToggle={(e) => {
+                setIsThinkingOpen(e.currentTarget.open);
+              }}
               className="mb-4 border border-theme-border/30 rounded-lg bg-theme-panel/20 group/thinking"
             >
               <summary className="list-none flex items-center gap-2 px-3 py-1.5 cursor-pointer text-theme-muted hover:text-theme-accent transition-colors rounded-lg">

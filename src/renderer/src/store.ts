@@ -24,6 +24,7 @@ import {
   ChatSession,
   EngineSettings,
   HighlightedCitation,
+  ModelCapability,
   ProviderConfig,
   ProviderType,
   RagCitation,
@@ -52,6 +53,11 @@ interface ChatState {
   fetchModels: () => Promise<void>;
   setModel: (model: string) => void;
   setTheme: (theme: string) => void;
+
+  modelCapabilities: ModelCapability[];
+  modelCapabilitiesCache: Record<string, ModelCapability[]>; // key: `${provider}:${model}`
+  isFetchingCapabilities: boolean;
+  fetchModelCapabilities: (modelName?: string) => Promise<void>;
 
   // 🔄 Multi-Provider Real-time Orchestration
   setProvider: (provider: ProviderType) => Promise<void>;
@@ -776,6 +782,30 @@ function applySearchReplacePatch(
   return { nextContent: sourceContent, matched: false };
 }
 
+const inferFallbackCapabilities = (
+  provider: ProviderType,
+  modelName: string,
+): ModelCapability[] => {
+  const lower = modelName.toLowerCase();
+  const caps: ModelCapability[] = ["completion"];
+
+  if (provider === "gemini") {
+    if (lower.startsWith("gemini")) {
+      caps.push("tools", "vision");
+      if (lower.includes("2.5") || lower.includes("3")) {
+        caps.push("thinking");
+      }
+    }
+    return caps;
+  }
+
+  // Conservative defaults for OpenAI-compatible / LM Studio
+  if (lower.includes("vision") || lower.includes("vl")) {
+    caps.push("vision");
+  }
+  return caps;
+};
+
 export const normalizeWorkspaceLanguage = (
   lang?: string,
 ): WorkspaceLanguage => {
@@ -872,6 +902,76 @@ export const useChatStore = create<ChatState>((set, get) => ({
     enabled: false,
     maxResults: 3,
     status: "idle",
+  },
+
+  isFetchingCapabilities: false,
+  modelCapabilities: [],
+  modelCapabilitiesCache: {},
+  fetchModelCapabilities: async (targetModel?: string) => {
+    const { settings, model, modelCapabilitiesCache } = get();
+    const provider = settings.currentProvider;
+    const activeModel = targetModel ?? model;
+    if (!activeModel) {
+      set({ modelCapabilities: [], isFetchingCapabilities: false });
+      return;
+    }
+
+    const cacheKey = `${provider}:${activeModel}`;
+    if (modelCapabilitiesCache[cacheKey]) {
+      set({
+        modelCapabilities: modelCapabilitiesCache[cacheKey],
+        isFetchingCapabilities: false,
+      });
+      return;
+    }
+
+    if (provider !== "ollama") {
+      const inferred = inferFallbackCapabilities(provider, activeModel);
+      set((state) => ({
+        modelCapabilities: inferred,
+        modelCapabilitiesCache: {
+          ...state.modelCapabilitiesCache,
+          [cacheKey]: inferred,
+        },
+        isFetchingCapabilities: false,
+      }));
+      return;
+    }
+
+    const baseUrl = settings.providers.ollama?.baseUrl?.replace(/\/$/, "");
+    if (!baseUrl) {
+      set({ modelCapabilities: ["completion"], isFetchingCapabilities: false });
+      return;
+    }
+
+    set({ isFetchingCapabilities: true });
+    try {
+      const res = await fetch(`${baseUrl}/api/show`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: activeModel }),
+      });
+
+      let caps: ModelCapability[] = ["completion"];
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.capabilities) && data.capabilities.length > 0) {
+          caps = data.capabilities;
+        }
+      }
+
+      set((state) => ({
+        modelCapabilities: caps,
+        modelCapabilitiesCache: {
+          ...state.modelCapabilitiesCache,
+          [cacheKey]: caps,
+        },
+      }));
+    } catch {
+      set({ modelCapabilities: ["completion"] });
+    } finally {
+      set({ isFetchingCapabilities: false });
+    }
   },
 
   setSearchEnabled: (enabled) =>
@@ -1203,6 +1303,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   setModel: (model: string) => {
     set({ model });
+    void get().fetchModelCapabilities(model);
     const { currentSessionId, sessions } = get();
     if (currentSessionId) {
       const currentSession = sessions.find((s) => s.id === currentSessionId);

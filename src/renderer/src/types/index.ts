@@ -60,6 +60,8 @@ export interface StreamingConfig {
   webContext?: string;
 }
 
+export type ModelCapability = "tools" | "vision" | "thinking" | "completion";
+
 // ============================================================================
 // WORKSPACE & CANVAS
 // ============================================================================

@@ -388,12 +388,12 @@ export default function App() {
           sourceName: payload.file?.name,
           sourceUrl: payload.sourceUrl,
         });
-        await openNormalizedInCanvas(doc);
+        setPendingDoc(doc);
       } finally {
         setIsPreprocessing(false);
       }
     },
-    [openNormalizedInCanvas],
+    [],
   );
 
   const handleImageInput = useCallback(
@@ -635,7 +635,32 @@ export default function App() {
         return;
       }
 
+      const plainText = clipboard.getData("text/plain");
       const htmlData = clipboard.getData("text/html");
+
+      // Prefer plain text when it already looks like Markdown (avoids HTML-wrapper mangling)
+      const looksLikeMarkdown =
+        /(?:^|\n)\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|```|>|\|.+\|)/m.test(plainText);
+
+      if (plainText && looksLikeMarkdown) {
+        e.preventDefault();
+        const cleaned = plainText.replace(/\r\n/g, "\n").trim();
+        setPendingDoc({
+          content: cleaned,
+          suggestedTitle: "pasted-markdown.md",
+          language: "markdown",
+          warnings: [],
+          metadata: {
+            kind: "html",
+            trigger: "paste",
+            charCount: cleaned.length,
+            wordCount: cleaned ? cleaned.split(/\s+/).length : 0,
+            processedAt: Date.now(),
+          },
+        });
+        return;
+      }
+
       if (htmlData && looksLikeHtmlMarkup(htmlData)) {
         e.preventDefault();
         await handleHtmlInput("paste", { rawText: htmlData });
@@ -740,6 +765,7 @@ export default function App() {
   }
 
   const isAudioDoc = pendingDoc?.metadata?.kind === "audio";
+  const isHtmlDoc = pendingDoc?.metadata?.kind === "html";
   const hasDocText = Boolean(pendingDoc?.content.trim());
   const docConfidencePct =
     typeof pendingDoc?.metadata?.confidence === "number"
@@ -809,7 +835,9 @@ export default function App() {
                     <p className="text-sm font-semibold text-theme-text">
                       {isAudioDoc
                         ? "Transcript Ready — Choose Destination"
-                        : "OCR Ready — Choose Destination"}
+                        : isHtmlDoc
+                          ? "Markdown Ready — Choose Destination"
+                          : "OCR Ready — Choose Destination"}
                     </p>
                     <p className="text-xs text-theme-muted mt-0.5 font-mono">
                       {pendingDoc.suggestedTitle}
@@ -854,7 +882,9 @@ export default function App() {
                     ? pendingDoc.content.trim()
                     : isAudioDoc
                       ? "No speech or transcript text detected in audio."
-                      : "No text extracted from image."}
+                      : isHtmlDoc
+                        ? "No readable content extracted from HTML."
+                        : "No text extracted from image."}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">

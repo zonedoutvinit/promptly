@@ -8,6 +8,7 @@ import {
   Columns2,
   Cpu,
   Terminal as DefaultIcon,
+  Eye,
   Globe,
   Loader2,
   Paperclip,
@@ -16,6 +17,7 @@ import {
   Sparkles,
   Square,
   Terminal,
+  Wrench,
 } from "lucide-react";
 import React, { useEffect, useRef } from "react";
 import { useChatStore } from "../store";
@@ -28,6 +30,15 @@ const IconMap: Record<string, React.ComponentType<any>> = {
   BrainCircuit,
   Terminal: DefaultIcon,
 };
+
+function formatOptionCapabilities(caps?: string[]): string {
+  if (!caps || caps.length === 0) return "";
+  const labels: string[] = [];
+  if (caps.includes("tools")) labels.push("tools");
+  if (caps.includes("vision")) labels.push("vision");
+  if (caps.includes("thinking")) labels.push("thinking");
+  return labels.length > 0 ? ` · ${labels.join(", ")}` : "";
+}
 
 export const MessageForm: React.FC<MessageFormProps> = ({
   input,
@@ -47,9 +58,12 @@ export const MessageForm: React.FC<MessageFormProps> = ({
     model,
     availableModels,
     setModel,
+    modelCapabilities = [],
+    modelCapabilitiesCache = {},
+    isFetchingCapabilities = false,
+    fetchModelCapabilities,
     workspaceEnabled = false,
     setWorkspaceEnabled,
-    activeWorkspaceSelection,
   } = useChatStore();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -63,6 +77,32 @@ export const MessageForm: React.FC<MessageFormProps> = ({
     "openai-compatible": "OpenAI API",
     gemini: "Google Gemini",
   };
+
+  // Ensure zero-state / hydrated active model always resolves its capabilities
+  useEffect(() => {
+    if (!model) return;
+    const cacheKey = `${currentProvider}:${model}`;
+    if (!modelCapabilitiesCache[cacheKey] && modelCapabilities.length === 0) {
+      void fetchModelCapabilities?.(model);
+    }
+  }, [
+    currentProvider,
+    model,
+    modelCapabilities.length,
+    modelCapabilitiesCache,
+    fetchModelCapabilities,
+  ]);
+
+  const effectiveCapabilities =
+    modelCapabilities.length > 0
+      ? modelCapabilities
+      : (modelCapabilitiesCache[`${currentProvider}:${model}`] ?? []);
+
+  const hasTools = effectiveCapabilities.includes("tools");
+  const hasVision = effectiveCapabilities.includes("vision");
+  const hasThinking = effectiveCapabilities.includes("thinking");
+  const showWorkspaceToolHint =
+    workspaceEnabled && Boolean(model) && !isFetchingCapabilities && !hasTools;
 
   const scrollCarousel = (direction: "left" | "right") => {
     if (!scrollContainerRef.current) return;
@@ -310,10 +350,12 @@ export const MessageForm: React.FC<MessageFormProps> = ({
                     disabled={isLoading}
                     onClick={onImportClick}
                     title="Import HTML, image, or audio file"
-                    className="h-7 px-2 rounded-lg flex items-center gap-1 text-[11px] font-mono text-theme-muted hover:bg-theme-bg hover:text-theme-text border border-transparent transition-colors cursor-pointer disabled:opacity-30"
+                    className="h-7 px-2 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-mono text-theme-muted hover:bg-theme-bg hover:text-theme-text border border-transparent transition-colors cursor-pointer disabled:opacity-30"
                   >
-                    <Paperclip className="w-3.5 h-3.5" />
-                    <span>Import</span>
+                    <Paperclip className="w-4 h-4 shrink-0 block" />
+                    <span className="leading-none translate-y-[0.5px]">
+                      Import
+                    </span>
                   </button>
                 )}
 
@@ -326,14 +368,16 @@ export const MessageForm: React.FC<MessageFormProps> = ({
                       ? "Disable Web Search Integration"
                       : "Enable Web Search Integration"
                   }
-                  className={`h-7 px-2 rounded-lg flex items-center gap-1 text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-30 ${
+                  className={`h-7 px-2 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-30 ${
                     search.enabled
                       ? "bg-theme-accent/15 text-theme-accent border border-theme-accent/30 font-semibold"
                       : "text-theme-muted hover:bg-theme-bg hover:text-theme-text border border-transparent"
                   }`}
                 >
-                  <Globe className="w-3.5 h-3.5" />
-                  <span>Search</span>
+                  <Globe className="w-4 h-4 shrink-0 block" />
+                  <span className="leading-none translate-y-[0.5px]">
+                    Search
+                  </span>
                 </button>
 
                 <button
@@ -345,14 +389,16 @@ export const MessageForm: React.FC<MessageFormProps> = ({
                       ? "Disable Side-by-Side Workspace"
                       : "Enable Side-by-Side Workspace"
                   }
-                  className={`h-7 px-2 rounded-lg flex items-center gap-1 text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-30 ${
+                  className={`h-7 px-2 rounded-lg inline-flex items-center justify-center gap-1.5 text-[11px] font-mono transition-colors cursor-pointer disabled:opacity-30 ${
                     workspaceEnabled
                       ? "bg-theme-accent/15 text-theme-accent border border-theme-accent/30 font-semibold"
                       : "text-theme-muted hover:bg-theme-bg hover:text-theme-text border border-transparent"
                   }`}
                 >
-                  <Columns2 className="w-3.5 h-3.5" />
-                  <span>Workspace</span>
+                  <Columns2 className="w-4 h-4 shrink-0 block" />
+                  <span className="leading-none translate-y-[0.5px]">
+                    Workspace
+                  </span>
                 </button>
               </div>
 
@@ -395,7 +441,7 @@ export const MessageForm: React.FC<MessageFormProps> = ({
           )}
         </div>
 
-        {/* Single-Row Engine & Model Selector Strip */}
+        {/* Single-Row Engine, Model & Capability Selector Strip */}
         <div className="flex items-center gap-1.5 px-0.5 flex-wrap">
           <div className="relative inline-flex items-center bg-theme-panel/45 hover:bg-theme-panel border border-theme-border/70 rounded-lg pl-2 pr-6 py-1 transition-colors cursor-pointer">
             <Cpu className="w-3 h-3 text-theme-accent/80 mr-1.5 shrink-0" />
@@ -418,14 +464,14 @@ export const MessageForm: React.FC<MessageFormProps> = ({
             <ChevronDown className="w-3 h-3 text-theme-muted absolute right-1.5 pointer-events-none" />
           </div>
 
-          <div className="relative inline-flex items-center bg-theme-panel/45 hover:bg-theme-panel border border-theme-border/70 rounded-lg pl-2 pr-6 py-1 transition-colors cursor-pointer max-w-52">
+          <div className="relative inline-flex items-center bg-theme-panel/45 hover:bg-theme-panel border border-theme-border/70 rounded-lg pl-2 pr-6 py-1 transition-colors cursor-pointer max-w-52 shrink-0">
             <Sparkles className="w-3 h-3 text-theme-accent/80 mr-1.5 shrink-0" />
             <select
               aria-label="Model"
               value={model}
               onChange={(e) => setModel(e.target.value)}
               disabled={availableModels.length === 0}
-              className="appearance-none bg-transparent text-[11px] text-theme-accent font-mono font-medium outline-none cursor-pointer leading-none truncate disabled:opacity-50 disabled:cursor-not-allowed"
+              className="appearance-none bg-transparent text-[11px] text-theme-accent font-mono font-medium outline-none cursor-pointer leading-none truncate disabled:opacity-50 disabled:cursor-not-allowed pr-1"
             >
               {availableModels.length > 0 ? (
                 availableModels.map((m) => (
@@ -445,6 +491,58 @@ export const MessageForm: React.FC<MessageFormProps> = ({
             </select>
             <ChevronDown className="w-3 h-3 text-theme-muted absolute right-1.5 pointer-events-none" />
           </div>
+
+          {model && (
+            <div className="flex items-center gap-1 flex-wrap">
+              {isFetchingCapabilities ? (
+                <span className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-theme-panel/45 border border-theme-border/60 text-[10px] font-mono text-theme-muted leading-none">
+                  <Loader2 className="w-2.5 h-2.5 animate-spin shrink-0" />
+                  <span>caps</span>
+                </span>
+              ) : (
+                <>
+                  {hasTools && (
+                    <span
+                      title="Supports tool / agentic calling"
+                      className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-theme-panel/45 border border-theme-border/60 text-[10px] font-mono text-theme-muted leading-none"
+                    >
+                      <Wrench className="w-2.5 h-2.5 shrink-0" />
+                      <span>tools</span>
+                    </span>
+                  )}
+                  {hasVision && (
+                    <span
+                      title="Supports image / vision inputs"
+                      className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-theme-panel/45 border border-theme-border/60 text-[10px] font-mono text-theme-muted leading-none"
+                    >
+                      <Eye className="w-2.5 h-2.5 shrink-0" />
+                      <span>vision</span>
+                    </span>
+                  )}
+                  {hasThinking && (
+                    <span
+                      title="Supports reasoning / thinking traces"
+                      className="inline-flex items-center gap-1 h-6 px-2 rounded-md bg-theme-panel/45 border border-theme-border/60 text-[10px] font-mono text-theme-muted leading-none"
+                    >
+                      <BrainCircuit className="w-2.5 h-2.5 shrink-0" />
+                      <span>thinking</span>
+                    </span>
+                  )}
+                  {!hasTools && !hasVision && !hasThinking && (
+                    <span className="inline-flex items-center h-6 px-2 rounded-md bg-theme-panel/45 border border-theme-border/60 text-[10px] font-mono text-theme-muted leading-none">
+                      chat only
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {showWorkspaceToolHint && (
+            <span className="inline-flex items-center h-6 px-2 rounded-md bg-theme-panel/45 border border-theme-border/60 text-[10px] font-mono text-theme-muted leading-none">
+              no native tools tag
+            </span>
+          )}
         </div>
       </form>
     </div>

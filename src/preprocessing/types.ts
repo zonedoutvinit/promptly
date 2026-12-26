@@ -1,3 +1,4 @@
+//src/preprocessing/types.ts
 export type PreprocessKind = "html" | "image" | "audio";
 
 export type PreprocessTrigger = "paste" | "drop" | "picker";

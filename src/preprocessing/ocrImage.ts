@@ -1,3 +1,4 @@
+//src/preprocessing/ocrImage.ts
 import {
   buildSuggestedFilename,
   createNormalizedDocument,
