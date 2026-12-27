@@ -5,6 +5,18 @@ import React from "react";
 // CHAT & CONVERSATION
 // ============================================================================
 
+export interface ImageAttachment {
+  id: string;
+  sessionId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  width?: number;
+  height?: number;
+  blob: Blob; // raw binary payload stored natively in IndexedDB
+  createdAt: number;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant" | "system";
   content: string;
@@ -18,6 +30,7 @@ export interface ChatMessage {
   presencePenalty?: number;
   artifactSummary?: string;
   citations?: RagCitation[];
+  attachmentIds?: string[]; // IDs pointing into image_attachments store
 }
 
 export interface ChatDisplayMessage {
@@ -33,6 +46,19 @@ export interface ChatDisplayMessage {
   presencePenalty?: number;
   artifactSummary?: string;
   citations?: RagCitation[];
+  attachmentIds?: string[];
+}
+
+export interface SessionImageAttachmentMeta {
+  id: string;
+  sessionId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  width?: number;
+  height?: number;
+  createdAt: number;
+  previewUrl?: string; // transient URL.createObjectURL(blob), revoke on cleanup
 }
 
 export interface ChatSession {
@@ -40,6 +66,7 @@ export interface ChatSession {
   title: string;
   model: string;
   messages: ChatMessage[];
+  attachmentIds?: string[]; // master list of attachment IDs for this session
   updatedAt: number;
 }
 

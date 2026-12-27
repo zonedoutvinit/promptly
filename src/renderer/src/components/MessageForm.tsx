@@ -18,6 +18,7 @@ import {
   Square,
   Terminal,
   Wrench,
+  X,
 } from "lucide-react";
 import React, { useEffect, useRef } from "react";
 import { useChatStore } from "../store";
@@ -30,15 +31,6 @@ const IconMap: Record<string, React.ComponentType<any>> = {
   BrainCircuit,
   Terminal: DefaultIcon,
 };
-
-function formatOptionCapabilities(caps?: string[]): string {
-  if (!caps || caps.length === 0) return "";
-  const labels: string[] = [];
-  if (caps.includes("tools")) labels.push("tools");
-  if (caps.includes("vision")) labels.push("vision");
-  if (caps.includes("thinking")) labels.push("thinking");
-  return labels.length > 0 ? ` · ${labels.join(", ")}` : "";
-}
 
 export const MessageForm: React.FC<MessageFormProps> = ({
   input,
@@ -64,6 +56,8 @@ export const MessageForm: React.FC<MessageFormProps> = ({
     fetchModelCapabilities,
     workspaceEnabled = false,
     setWorkspaceEnabled,
+    pendingAttachments = [],
+    removePendingImageAttachment,
   } = useChatStore();
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -103,6 +97,9 @@ export const MessageForm: React.FC<MessageFormProps> = ({
   const hasThinking = effectiveCapabilities.includes("thinking");
   const showWorkspaceToolHint =
     workspaceEnabled && Boolean(model) && !isFetchingCapabilities && !hasTools;
+
+  const hasPendingAttachments = pendingAttachments.length > 0;
+  const canSubmit = input.trim().length > 0 || hasPendingAttachments;
 
   const scrollCarousel = (direction: "left" | "right") => {
     if (!scrollContainerRef.current) return;
@@ -164,7 +161,7 @@ export const MessageForm: React.FC<MessageFormProps> = ({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
-      if (input.trim() && !isLoading) {
+      if (canSubmit && !isLoading) {
         onSubmit(e);
       }
     }
@@ -256,6 +253,48 @@ export const MessageForm: React.FC<MessageFormProps> = ({
         </div>
       )}
 
+      {/* Draft Image Attachments Strip */}
+      {hasPendingAttachments && (
+        <div className="flex items-center gap-2 px-2 py-1.5 bg-theme-panel/45 border border-theme-border/60 rounded-xl overflow-x-auto">
+          {pendingAttachments.map((att) => (
+            <div
+              key={att.id}
+              className="relative group shrink-0 flex items-center gap-2 bg-theme-bg border border-theme-border/70 rounded-lg p-1 pr-2"
+            >
+              {att.previewUrl ? (
+                <img
+                  src={att.previewUrl}
+                  alt={att.name}
+                  className="h-10 w-10 rounded-md object-cover border border-theme-border/40"
+                />
+              ) : (
+                <div className="h-10 w-10 rounded-md bg-theme-panel flex items-center justify-center text-[10px] font-mono text-theme-muted">
+                  IMG
+                </div>
+              )}
+              <div className="min-w-0 max-w-28">
+                <p className="text-[10px] font-mono text-theme-text truncate">
+                  {att.name}
+                </p>
+                <p className="text-[9px] font-mono text-theme-muted">
+                  {hasVision ? "native vision" : "ocr fallback"}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => void removePendingImageAttachment?.(att.id)}
+                title="Remove attachment"
+                aria-label={`Remove ${att.name}`}
+                className="h-4 w-4 rounded-full bg-theme-panel hover:bg-red-500/20 text-theme-muted hover:text-red-400 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-2.5 h-2.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
       {/* Compact Composer + Inline Engine/Model Bar */}
       <form onSubmit={onSubmit} className="w-full space-y-1.5 min-w-0">
         <div
@@ -330,9 +369,11 @@ export const MessageForm: React.FC<MessageFormProps> = ({
             placeholder={
               isLoading
                 ? "Engine compiling..."
-                : workspaceEnabled
-                  ? "Create or edit canvas file... (Ctrl+Enter)"
-                  : "Enter prompt... (Ctrl+Enter)"
+                : hasPendingAttachments
+                  ? "Ask about attached image... (Ctrl+Enter)"
+                  : workspaceEnabled
+                    ? "Create or edit canvas file... (Ctrl+Enter)"
+                    : "Enter prompt... (Ctrl+Enter)"
             }
             disabled={isLoading}
             className={`w-full min-w-0 bg-transparent max-h-40 resize-none text-xs sm:text-sm focus:outline-none text-theme-text placeholder-theme-muted disabled:opacity-40 font-mono leading-5 ${
@@ -342,7 +383,7 @@ export const MessageForm: React.FC<MessageFormProps> = ({
 
           {/* Expanded Bottom Action Row vs Compact Right Submit Button */}
           {isExpanded ? (
-            <div className="flex items-center justify-between pt-1 border-t border-theme-border/30 w-full">
+            <div className="flex items-center justify-between pt-1 w-full">
               <div className="flex items-center gap-1">
                 {onImportClick && (
                   <button
@@ -405,7 +446,7 @@ export const MessageForm: React.FC<MessageFormProps> = ({
               <button
                 type={isLoading ? "button" : "submit"}
                 onClick={isLoading ? () => stopGeneration() : undefined}
-                disabled={!isLoading && input.trim().length === 0}
+                disabled={!isLoading && !canSubmit}
                 title={isLoading ? "Stop Execution" : "Send Prompt"}
                 className={`h-7 w-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ${
                   isLoading
@@ -424,7 +465,7 @@ export const MessageForm: React.FC<MessageFormProps> = ({
             <button
               type={isLoading ? "button" : "submit"}
               onClick={isLoading ? () => stopGeneration() : undefined}
-              disabled={!isLoading && input.trim().length === 0}
+              disabled={!isLoading && !canSubmit}
               title={isLoading ? "Stop Execution" : "Send Prompt"}
               className={`h-7 w-7 rounded-lg flex items-center justify-center transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed shrink-0 ${
                 isLoading

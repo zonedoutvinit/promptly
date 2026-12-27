@@ -1,19 +1,20 @@
 //src/renderer/src/utils/db.ts
 import {
   ChatSession,
+  ImageAttachment,
   RagChunk,
   RagDocument,
   RagScope,
   WorkspaceArtifact,
 } from "@renderer/types";
 
-// src/utils/db.ts
 const DB_NAME = "PromptlyLocalDB";
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 const STORE_NAME = "chat_sessions";
 const ARTIFACT_STORE_NAME = "workspace_artifacts";
 const RAG_DOC_STORE_NAME = "rag_documents";
 const RAG_CHUNK_STORE_NAME = "rag_chunks";
+const IMAGE_STORE_NAME = "image_attachments";
 
 export const initDB = (): Promise<IDBDatabase> => {
   return new Promise((resolve, reject) => {
@@ -59,6 +60,14 @@ export const initDB = (): Promise<IDBDatabase> => {
         ragChunkStore.createIndex("sessionId", "sessionId", { unique: false });
         ragChunkStore.createIndex("scope", "scope", { unique: false });
       }
+
+      // Phase 4: Raw image attachments store (Blob/bytes keyed by id, indexed by sessionId)
+      if (!db.objectStoreNames.contains(IMAGE_STORE_NAME)) {
+        const imageStore = db.createObjectStore(IMAGE_STORE_NAME, {
+          keyPath: "id",
+        });
+        imageStore.createIndex("sessionId", "sessionId", { unique: false });
+      }
     };
   });
 };
@@ -83,13 +92,15 @@ export const getAllSessions = async (): Promise<ChatSession[]> => {
       // Sort sessions so the most recently updated thread sits at the top
       const sessions = request.result as ChatSession[];
 
-      // Ensure missing metadata fields default cleanly to false for historical records
+      // Ensure missing metadata fields default cleanly for historical records
       const sanitizedSessions = sessions.map((session) => ({
         ...session,
+        attachmentIds: session.attachmentIds ?? [],
         messages: (session.messages || []).map((msg) => ({
           ...msg,
           isPinned: msg.isPinned ?? false,
           isPruned: msg.isPruned ?? false,
+          attachmentIds: msg.attachmentIds ?? [],
         })),
       }));
 
@@ -119,7 +130,7 @@ export const saveSession = async (session: ChatSession): Promise<void> => {
   });
 };
 
-// Cascade-deletes chat session, associated workspace artifacts, and session-scoped RAG items
+// Cascade-deletes chat session, associated workspace artifacts, session-scoped RAG items, and image attachments
 export const deleteSessionFromDB = async (id: string): Promise<void> => {
   const db = await initDB();
   return new Promise((resolve, reject) => {
@@ -129,6 +140,7 @@ export const deleteSessionFromDB = async (id: string): Promise<void> => {
         ARTIFACT_STORE_NAME,
         RAG_DOC_STORE_NAME,
         RAG_CHUNK_STORE_NAME,
+        IMAGE_STORE_NAME,
       ],
       "readwrite",
     );
@@ -136,10 +148,12 @@ export const deleteSessionFromDB = async (id: string): Promise<void> => {
     const artifactStore = transaction.objectStore(ARTIFACT_STORE_NAME);
     const ragDocStore = transaction.objectStore(RAG_DOC_STORE_NAME);
     const ragChunkStore = transaction.objectStore(RAG_CHUNK_STORE_NAME);
+    const imageStore = transaction.objectStore(IMAGE_STORE_NAME);
 
     const artifactSessionIndex = artifactStore.index("sessionId");
     const ragDocSessionIndex = ragDocStore.index("sessionId");
     const ragChunkSessionIndex = ragChunkStore.index("sessionId");
+    const imageSessionIndex = imageStore.index("sessionId");
 
     sessionStore.delete(id);
 
@@ -176,6 +190,15 @@ export const deleteSessionFromDB = async (id: string): Promise<void> => {
         if (chunk.scope === "session") {
           cursor.delete();
         }
+        cursor.continue();
+      }
+    };
+
+    const imageCursorReq = imageSessionIndex.openCursor(IDBKeyRange.only(id));
+    imageCursorReq.onsuccess = () => {
+      const cursor = imageCursorReq.result;
+      if (cursor) {
+        cursor.delete();
         cursor.continue();
       }
     };
@@ -434,5 +457,75 @@ export const deleteRagDocumentFromDB = async (docId: string): Promise<void> => {
     transaction.onerror = () => reject(transaction.error);
     transaction.onabort = () =>
       reject(new Error("RAG delete transaction aborted."));
+  });
+};
+
+// ==========================================
+// IMAGE ATTACHMENT OPERATIONS
+// ==========================================
+export const saveImageAttachment = async (
+  attachment: ImageAttachment,
+): Promise<void> => {
+  const db = await initDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(IMAGE_STORE_NAME, "readwrite");
+    const store = transaction.objectStore(IMAGE_STORE_NAME);
+
+    store.put(attachment);
+
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () =>
+      reject(new Error("Image attachment write transaction aborted."));
+  });
+};
+
+export const getImageAttachment = async (
+  id: string,
+): Promise<ImageAttachment | undefined> => {
+  const db = await initDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(IMAGE_STORE_NAME, "readonly");
+    const store = transaction.objectStore(IMAGE_STORE_NAME);
+    const request = store.get(id);
+
+    transaction.onerror = () => reject(transaction.error);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () =>
+      resolve(request.result as ImageAttachment | undefined);
+  });
+};
+
+export const getImageAttachmentsBySession = async (
+  sessionId: string,
+): Promise<ImageAttachment[]> => {
+  const db = await initDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(IMAGE_STORE_NAME, "readonly");
+    const store = transaction.objectStore(IMAGE_STORE_NAME);
+    const index = store.index("sessionId");
+    const request = index.getAll(IDBKeyRange.only(sessionId));
+
+    transaction.onerror = () => reject(transaction.error);
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const items = (request.result as ImageAttachment[]) || [];
+      resolve(items.sort((a, b) => a.createdAt - b.createdAt));
+    };
+  });
+};
+
+export const deleteImageAttachmentFromDB = async (
+  id: string,
+): Promise<void> => {
+  const db = await initDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(IMAGE_STORE_NAME, "readwrite");
+    const store = transaction.objectStore(IMAGE_STORE_NAME);
+
+    store.delete(id);
+
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
   });
 };

@@ -261,6 +261,9 @@ export default function App() {
     onUpdateUserMessage,
     onRegenerateFromCheckpoint,
     createWorkspaceArtifact,
+    modelCapabilities = [],
+    pendingAttachments = [],
+    attachImagesToDraft,
   } = useChatStore();
 
   const [input, setInput] = useState("");
@@ -282,7 +285,16 @@ export default function App() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragCounterRef = useRef(0);
 
-  const isModalBlocking = isPreprocessing || Boolean(pendingDoc);
+  const [pendingImageChoice, setPendingImageChoice] = useState<{
+    trigger: PreprocessTrigger;
+    file: File;
+    sourceName: string;
+    previewUrl: string;
+  } | null>(null);
+
+  const hasVision = modelCapabilities.includes("vision");
+  const isModalBlocking =
+    isPreprocessing || Boolean(pendingDoc) || Boolean(pendingImageChoice);
 
   const visibleSessions = useMemo(
     () => sessions.filter((s) => s.messages && s.messages.length > 0),
@@ -344,6 +356,31 @@ export default function App() {
       });
     });
 
+  const runOcrOnImage = useCallback(
+    async (
+      trigger: PreprocessTrigger,
+      payload: { file?: File; rawText?: string; sourceName?: string },
+    ) => {
+      const displayName =
+        payload.sourceName ?? payload.file?.name ?? "screenshot/image";
+      setPreprocessingLabel(`Running OCR on ${displayName}...`);
+      setIsPreprocessing(true);
+      try {
+        const doc = await ocrImage({
+          kind: "image",
+          trigger,
+          file: payload.file,
+          rawText: payload.rawText,
+          sourceName: displayName,
+        });
+        setPendingDoc(doc);
+      } finally {
+        setIsPreprocessing(false);
+      }
+    },
+    [],
+  );
+
   const handleChoosePendingCanvas = useCallback(() => {
     if (!pendingDoc) return;
     openNormalizedInCanvas(pendingDoc);
@@ -401,25 +438,44 @@ export default function App() {
       trigger: PreprocessTrigger,
       payload: { file?: File; rawText?: string; sourceName?: string },
     ) => {
-      const displayName =
-        payload.sourceName ?? payload.file?.name ?? "screenshot/image";
-      setPreprocessingLabel(`Running OCR on ${displayName}...`);
-      setIsPreprocessing(true);
-      try {
-        const doc = await ocrImage({
-          kind: "image",
+      // Only show the pre-OCR choice gate if we have a File and active model supports vision
+      if (payload.file && hasVision) {
+        const previewUrl = URL.createObjectURL(payload.file);
+        setPendingImageChoice({
           trigger,
           file: payload.file,
-          rawText: payload.rawText,
-          sourceName: displayName,
+          sourceName: payload.sourceName ?? payload.file.name ?? "image.png",
+          previewUrl,
         });
-        setPendingDoc(doc);
-      } finally {
-        setIsPreprocessing(false);
+        return;
       }
+
+      await runOcrOnImage(trigger, payload);
     },
-    [],
+    [hasVision, runOcrOnImage],
   );
+
+  const handleChooseAttachImage = useCallback(async () => {
+    if (!pendingImageChoice) return;
+    const { file, previewUrl } = pendingImageChoice;
+    setPendingImageChoice(null);
+    URL.revokeObjectURL(previewUrl);
+    await attachImagesToDraft?.([file]);
+  }, [pendingImageChoice, attachImagesToDraft]);
+
+  const handleChoosePreprocessImage = useCallback(async () => {
+    if (!pendingImageChoice) return;
+    const { trigger, file, sourceName, previewUrl } = pendingImageChoice;
+    setPendingImageChoice(null);
+    URL.revokeObjectURL(previewUrl);
+    await runOcrOnImage(trigger, { file, sourceName });
+  }, [pendingImageChoice, runOcrOnImage]);
+
+  const handleDismissImageChoice = useCallback(() => {
+    if (!pendingImageChoice) return;
+    URL.revokeObjectURL(pendingImageChoice.previewUrl);
+    setPendingImageChoice(null);
+  }, [pendingImageChoice]);
 
   const handleAudioInput = useCallback(
     async (
@@ -717,7 +773,7 @@ export default function App() {
     if (e) e.preventDefault();
     if (isModalBlocking) return;
     const textToSend = customText || input;
-    if (!textToSend.trim()) return;
+    if (!textToSend.trim() && pendingAttachments.length === 0) return;
     sendMessage(textToSend);
     setInput("");
   };
@@ -776,7 +832,8 @@ export default function App() {
   const extractedEngineNote = docWarnings.find(
     (w) =>
       w.toLowerCase().startsWith("extracted via") ||
-      w.toLowerCase().startsWith("transcribed via"),
+      w.toLowerCase().startsWith("transcribed via") ||
+      w.toLowerCase().startsWith("converted via"),
   );
   const usedFallback = docWarnings.some((w) =>
     w.toLowerCase().includes("fallback"),
@@ -785,14 +842,17 @@ export default function App() {
     extractedEngineNote?.replace(/\.$/, "") ||
     (isAudioDoc
       ? "Transcribed via local audio engine"
-      : usedFallback
-        ? "Extracted via Tesseract WASM fallback"
-        : "Extracted via System Tesseract CLI");
+      : isHtmlDoc
+        ? "Converted HTML to Markdown"
+        : usedFallback
+          ? "Extracted via Tesseract WASM fallback"
+          : "Extracted via System Tesseract CLI");
 
   const realWarnings = docWarnings.filter(
     (w) =>
       !w.toLowerCase().startsWith("extracted via") &&
       !w.toLowerCase().startsWith("transcribed via") &&
+      !w.toLowerCase().startsWith("converted via") &&
       !w.toLowerCase().includes("system ocr unavailable/failed") &&
       !w.toLowerCase().includes("no local audio transcription cli found"),
   );
@@ -826,6 +886,55 @@ export default function App() {
                 Please wait while content is processed and prepared for your
                 next step.
               </p>
+            </div>
+          ) : pendingImageChoice ? (
+            <div className="max-w-md w-full mx-4 rounded-2xl bg-theme-panel border-2 border-theme-accent/60 p-6 shadow-2xl flex flex-col gap-4 text-left">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-sm font-semibold text-theme-text">
+                    Image Detected — Choose Mode
+                  </p>
+                  <p className="text-xs text-theme-muted mt-0.5 font-mono truncate max-w-xs">
+                    {pendingImageChoice.sourceName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDismissImageChoice}
+                  className="p-1.5 rounded-lg text-theme-muted hover:text-theme-text hover:bg-theme-bg/60 transition cursor-pointer"
+                  aria-label="Cancel image"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="rounded-xl bg-theme-bg border border-theme-border p-2 flex items-center justify-center max-h-56 overflow-hidden">
+                <img
+                  src={pendingImageChoice.previewUrl}
+                  alt={pendingImageChoice.sourceName}
+                  className="max-h-52 w-auto rounded-lg object-contain"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleChooseAttachImage}
+                  className="group flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-theme-accent text-theme-bg border border-theme-accent hover:bg-theme-accent-hover transition cursor-pointer"
+                >
+                  <MessageSquarePlus className="w-4 h-4 transition" />
+                  <span>Attach as Image</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleChoosePreprocessImage}
+                  className="group flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-theme-bg text-theme-text border border-theme-border hover:bg-theme-accent hover:text-theme-bg hover:border-theme-accent transition cursor-pointer"
+                >
+                  <FileText className="w-4 h-4 text-theme-muted group-hover:text-theme-bg transition" />
+                  <span>Preprocess (OCR)</span>
+                </button>
+              </div>
             </div>
           ) : (
             pendingDoc && (

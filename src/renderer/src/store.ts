@@ -9,12 +9,16 @@ import { searchWeb } from "./service/webSearch";
 import { decryptKey, encryptKey } from "./utils/crypto";
 import {
   deleteArtifactFromDB,
+  deleteImageAttachmentFromDB,
   deleteRagDocumentFromDB,
   deleteSessionFromDB,
   getAllSessions,
   getArtifactsBySession,
+  getImageAttachment,
+  getImageAttachmentsBySession,
   getRagDocumentsForContext,
   saveArtifact,
+  saveImageAttachment,
   saveSession,
 } from "./utils/db";
 import { stripHallucinatedArtifactTags } from "./utils/streamSanitizers";
@@ -24,12 +28,14 @@ import {
   ChatSession,
   EngineSettings,
   HighlightedCitation,
+  ImageAttachment,
   ModelCapability,
   ProviderConfig,
   ProviderType,
   RagCitation,
   SearchStatus,
   SelectionRange,
+  SessionImageAttachmentMeta,
   StreamingConfig,
   SystemProfile,
   WorkspaceArtifact,
@@ -145,6 +151,15 @@ interface ChatState {
     citationIndex: number,
     messageIndex?: number,
   ) => Promise<void>;
+
+  pendingAttachments: SessionImageAttachmentMeta[];
+  sessionAttachments: Record<string, SessionImageAttachmentMeta>; // keyed by attachment id
+
+  attachImagesToDraft: (files: File[]) => Promise<SessionImageAttachmentMeta[]>;
+  removePendingImageAttachment: (attachmentId: string) => Promise<void>;
+  clearPendingAttachments: (deleteFromDB?: boolean) => Promise<void>;
+  loadSessionAttachments: (sessionId: string) => Promise<void>;
+  revokeSessionAttachmentUrls: (sessionId?: string) => void;
 }
 
 const DEFAULT_SETTINGS: EngineSettings = {
@@ -402,6 +417,98 @@ const getWorkspacePayloadContext = (
   };
 };
 
+const blobToBase64Raw = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = result.indexOf(",");
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+
+const buildMultimodalMessages = async (
+  history: ChatMessage[],
+  webContext: string | undefined,
+  workspaceContext: ReturnType<typeof getWorkspacePayloadContext>,
+  options: { isOllama: boolean; supportsVision: boolean },
+): Promise<Array<Record<string, any>>> => {
+  const baseMessages = compileTelemetryPayload(
+    history,
+    webContext,
+    workspaceContext,
+  ) as Array<Record<string, any>>;
+
+  if (!options.supportsVision) {
+    return baseMessages;
+  }
+
+  // Map attachmentIds from user messages in history onto compiled messages
+  const userMessagesWithAttachments = history.filter(
+    (m) => m.role === "user" && m.attachmentIds && m.attachmentIds.length > 0,
+  );
+  if (userMessagesWithAttachments.length === 0) {
+    return baseMessages;
+  }
+
+  let attachmentCursor = 0;
+
+  return Promise.all(
+    baseMessages.map(async (msg) => {
+      if (msg.role !== "user") return msg;
+
+      const sourceMsg = userMessagesWithAttachments[attachmentCursor];
+      if (!sourceMsg) return msg;
+      attachmentCursor += 1;
+
+      const ids = sourceMsg.attachmentIds ?? [];
+      if (ids.length === 0) return msg;
+
+      const records = await Promise.all(
+        ids.map((id) => getImageAttachment(id).catch(() => undefined)),
+      );
+      const validRecords = records.filter((r): r is NonNullable<typeof r> =>
+        Boolean(r && r.blob),
+      );
+      if (validRecords.length === 0) return msg;
+
+      const base64List = await Promise.all(
+        validRecords.map((r) => blobToBase64Raw(r.blob)),
+      );
+
+      if (options.isOllama) {
+        return {
+          ...msg,
+          images: base64List,
+        };
+      }
+
+      // OpenAI-compatible (LM Studio, OpenAI API, Gemini OpenAI-compat endpoint)
+      const textContent =
+        typeof msg.content === "string" && msg.content.trim()
+          ? msg.content
+          : "Describe this image.";
+
+      const parts: Array<Record<string, any>> = [
+        { type: "text", text: textContent },
+        ...validRecords.map((rec, idx) => ({
+          type: "image_url",
+          image_url: {
+            url: `data:${rec.mimeType || "image/png"};base64,${base64List[idx]}`,
+          },
+        })),
+      ];
+
+      return {
+        ...msg,
+        content: parts,
+      };
+    }),
+  );
+};
+
 const executeStreamingInference = async ({
   sessionId,
   historyForTelemetry,
@@ -411,9 +518,20 @@ const executeStreamingInference = async ({
   overrides,
   webContext,
 }: StreamingConfig) => {
-  const { model, settings } = get();
+  const {
+    model,
+    settings,
+    modelCapabilities = [],
+    modelCapabilitiesCache = {},
+  } = get();
   const provider = settings.currentProvider;
   const config = settings.providers[provider];
+
+  const effectiveCaps =
+    modelCapabilities.length > 0
+      ? modelCapabilities
+      : (modelCapabilitiesCache[`${provider}:${model}`] ?? []);
+  const supportsVision = effectiveCaps.includes("vision");
 
   let wasAborted = false;
 
@@ -435,16 +553,18 @@ const executeStreamingInference = async ({
         ? "https://generativelanguage.googleapis.com/v1beta/openai/v1/chat/completions"
         : `${config.baseUrl}/v1/chat/completions`;
 
-    // 2. Assemble Provider-Specific Payloads (with Workspace Context)
+    // 2. Assemble Provider-Specific Payloads (with Workspace Context + Vision Blobs)
     const workspaceContext = getWorkspacePayloadContext(get);
+    const compiledMessages = await buildMultimodalMessages(
+      historyForTelemetry,
+      webContext,
+      workspaceContext,
+      { isOllama, supportsVision },
+    );
 
     const payload: Record<string, any> = {
       model,
-      messages: compileTelemetryPayload(
-        historyForTelemetry,
-        webContext,
-        workspaceContext,
-      ),
+      messages: compiledMessages,
       stream: true,
     };
 
@@ -882,6 +1002,39 @@ const getExtensionForLanguage = (lang: string): string => {
   }
 };
 
+// Helper: read natural image dimensions without mutating the Blob
+const getImageDimensions = (
+  blob: Blob,
+): Promise<{ width?: number; height?: number }> =>
+  new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      resolve({});
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+
+const toAttachmentMeta = (
+  record: ImageAttachment,
+  previewUrl?: string,
+): SessionImageAttachmentMeta => ({
+  id: record.id,
+  sessionId: record.sessionId,
+  name: record.name,
+  mimeType: record.mimeType,
+  size: record.size,
+  width: record.width,
+  height: record.height,
+  createdAt: record.createdAt,
+  previewUrl,
+});
+
 export const useChatStore = create<ChatState>((set, get) => ({
   sessions: [],
   currentSessionId: null,
@@ -1176,6 +1329,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     if (provider === "gemini" && (!rawApiKey || rawApiKey.trim() === "")) {
       set({
         availableModels: [],
+        modelCapabilities: [],
         providerError: "API key is required for Google Gemini.",
         isFetchingModels: false,
       });
@@ -1189,6 +1343,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     ) {
       set({
         availableModels: [],
+        modelCapabilities: [],
         providerError: "Base URL is required for this provider.",
         isFetchingModels: false,
       });
@@ -1284,16 +1439,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
       set({ availableModels: models });
 
-      if (
-        models.length > 0 &&
-        (!get().model || !models.includes(get().model))
-      ) {
-        set({ model: models[0] });
+      const currentModel = get().model;
+      const nextModel =
+        models.length > 0 && (!currentModel || !models.includes(currentModel))
+          ? models[0]
+          : currentModel;
+
+      if (nextModel && nextModel !== currentModel) {
+        set({ model: nextModel });
+      }
+
+      if (nextModel) {
+        void get().fetchModelCapabilities(nextModel);
       }
     } catch (err: any) {
       console.error("Could not fetch models:", err);
       set({
         availableModels: [],
+        modelCapabilities: [],
         providerError: err.message || "Connection failed. Verify host address.",
       });
     } finally {
@@ -1403,7 +1566,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   createNewSession: () => {
-    const { currentSessionId, messages, artifacts } = get();
+    const { currentSessionId, messages, artifacts, clearPendingAttachments } =
+      get();
     const isUnpersistedDraft =
       messages.length === 0 &&
       (!currentSessionId || currentSessionId.startsWith("draft-"));
@@ -1414,6 +1578,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         void deleteArtifactFromDB(art.id).catch(() => {});
         void deleteRagDocumentFromDB(`artifact-${art.id}`).catch(() => {});
       }
+      // Discard unreferenced draft image attachments
+      void clearPendingAttachments?.(true);
+    } else {
+      void clearPendingAttachments?.(false);
     }
 
     set({
@@ -1423,6 +1591,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeArtifactId: null,
       workspaceEnabled: false,
       isLoading: false,
+      pendingAttachments: [],
     });
   },
 
@@ -1432,6 +1601,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       // If the session has a model saved, use it; otherwise fallback safely
       const sessionModel =
         target.model || get().model || get().availableModels[0];
+
+      void get().clearPendingAttachments?.(true);
+
       set({
         currentSessionId: id,
         messages: target.messages,
@@ -1442,11 +1614,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
         artifacts: [],
         activeArtifactId: null,
         activeWorkspaceSelection: null,
+        pendingAttachments: [],
       });
 
       // Preload that session's artifacts in the background so they're ready if opened
       if (typeof get().loadArtifactsForSession === "function") {
         void get().loadArtifactsForSession(id);
+      }
+
+      if (typeof get().loadSessionAttachments === "function") {
+        void get().loadSessionAttachments(id);
       }
     }
   },
@@ -1471,15 +1648,19 @@ export const useChatStore = create<ChatState>((set, get) => ({
       );
     }
 
-    // 2. Delete the chat session itself and refresh the sidebar list
+    // 2. Revoke in-memory object URLs for this session's image attachments
+    get().revokeSessionAttachmentUrls?.(id);
+
+    // 3. Delete the chat session itself (cascades artifacts, session RAG, and image_attachments)
     await deleteSessionFromDB(id);
     await get().loadSessionsFromStorage();
 
-    // 3. Reset active session & Canvas state if the deleted session was open
+    // 4. Reset active session & Canvas state if the deleted session was open
     if (get().currentSessionId === id) {
       set(() => ({
         currentSessionId: null,
         messages: [],
+        pendingAttachments: [],
         workspaceEnabled: false,
         artifacts: [],
         activeArtifactId: null,
@@ -1567,12 +1748,58 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   sendMessage: async (content: string) => {
-    const { model, messages, isLoading, currentSessionId, search } = get();
+    const {
+      model,
+      messages,
+      isLoading,
+      currentSessionId,
+      search,
+      pendingAttachments,
+      sessionAttachments,
+    } = get();
 
-    if (!model || isLoading || !content.trim()) return;
+    if (
+      !model ||
+      isLoading ||
+      (!content.trim() && pendingAttachments.length === 0)
+    ) {
+      return;
+    }
 
     const sessionId = currentSessionId || crypto.randomUUID();
     const controller = new AbortController();
+
+    // Promote any "draft" attachment records in IndexedDB to the real sessionId
+    const messageAttachmentIds = pendingAttachments.map((a) => a.id);
+    const nextSessionAttachments = { ...sessionAttachments };
+
+    if (pendingAttachments.length > 0) {
+      await Promise.all(
+        pendingAttachments.map(async (meta) => {
+          if (meta.sessionId !== sessionId) {
+            const existingRecord = await getImageAttachment(meta.id);
+            if (existingRecord) {
+              await saveImageAttachment({
+                ...existingRecord,
+                sessionId,
+              });
+            }
+            nextSessionAttachments[meta.id] = {
+              ...meta,
+              sessionId,
+            };
+          }
+        }),
+      );
+    }
+
+    const existingSession = get().sessions.find((s) => s.id === sessionId);
+    const mergedSessionAttachmentIds = Array.from(
+      new Set([
+        ...(existingSession?.attachmentIds || []),
+        ...messageAttachmentIds,
+      ]),
+    );
 
     const updatedMessagesWithUser: ChatMessage[] = [
       ...messages,
@@ -1582,26 +1809,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
         timestamp: Date.now(),
         isPinned: false,
         isPruned: false,
+        attachmentIds:
+          messageAttachmentIds.length > 0 ? messageAttachmentIds : undefined,
       },
     ];
 
     const initialTitle = !currentSessionId
-      ? content.length > 26
-        ? `${content.slice(0, 24)}...`
-        : content
-      : get().sessions.find((s) => s.id === sessionId)?.title ||
-        "Active Discussion";
+      ? content.trim()
+        ? content.length > 26
+          ? `${content.slice(0, 24)}...`
+          : content
+        : "Image Attachment"
+      : existingSession?.title || "Active Discussion";
 
     // --- WEB SEARCH + LOCAL RAG INTERCEPTION ---
     let injectedWebContext: string | undefined = undefined;
     let injectedRagContext: string | undefined = undefined;
     let ragCitations: RagCitation[] = [];
 
-    if (search?.enabled) {
+    if (search?.enabled && content.trim()) {
       set((state) => ({ search: { ...state.search, status: "searching" } }));
 
       try {
-        // Import searchWeb service at the top of your file
         const results = await searchWeb(content, search.maxResults);
 
         if (results && results.length > 0) {
@@ -1613,7 +1842,6 @@ export const useChatStore = create<ChatState>((set, get) => ({
           set((state) => ({ search: { ...state.search, status: "idle" } }));
         }
       } catch (searchError) {
-        // Soft fail: log error but guarantee prompt inference remains unblocked
         console.error(
           "Context Injection RAG failed, proceeding gracefully:",
           searchError,
@@ -1622,36 +1850,38 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
     }
 
-    try {
-      const [matchedChunks, contextDocs] = await Promise.all([
-        retrieveRelevantChunks(content, {
-          sessionId,
-          topK: 4,
-        }),
-        getRagDocumentsForContext(sessionId),
-      ]);
+    if (content.trim()) {
+      try {
+        const [matchedChunks, contextDocs] = await Promise.all([
+          retrieveRelevantChunks(content, {
+            sessionId,
+            topK: 4,
+          }),
+          getRagDocumentsForContext(sessionId),
+        ]);
 
-      if (matchedChunks.length > 0) {
-        const docArtifactMap = new Map(
-          contextDocs.map((d) => [d.id, d.artifactId]),
+        if (matchedChunks.length > 0) {
+          const docArtifactMap = new Map(
+            contextDocs.map((d) => [d.id, d.artifactId]),
+          );
+
+          injectedRagContext = formatRetrievedContext(matchedChunks);
+          ragCitations = matchedChunks.map((m) => ({
+            citationIndex: m.citationIndex,
+            docId: m.chunk.docId,
+            artifactId: docArtifactMap.get(m.chunk.docId),
+            title: m.chunk.title,
+            chunkIndex: m.chunk.chunkIndex,
+            text: m.chunk.text,
+            score: m.score,
+          }));
+        }
+      } catch (ragError) {
+        console.error(
+          "Local RAG retrieval failed, proceeding gracefully:",
+          ragError,
         );
-
-        injectedRagContext = formatRetrievedContext(matchedChunks);
-        ragCitations = matchedChunks.map((m) => ({
-          citationIndex: m.citationIndex,
-          docId: m.chunk.docId,
-          artifactId: docArtifactMap.get(m.chunk.docId),
-          title: m.chunk.title,
-          chunkIndex: m.chunk.chunkIndex,
-          text: m.chunk.text,
-          score: m.score,
-        }));
       }
-    } catch (ragError) {
-      console.error(
-        "Local RAG retrieval failed, proceeding gracefully:",
-        ragError,
-      );
     }
 
     const assistantPlaceholder: ChatMessage = {
@@ -1668,6 +1898,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       id: sessionId,
       title: initialTitle,
       model,
+      attachmentIds: mergedSessionAttachmentIds,
       messages: [...updatedMessagesWithUser, assistantPlaceholder],
       updatedAt: Date.now(),
     };
@@ -1679,6 +1910,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((state) => ({
       currentSessionId: sessionId,
       messages: transientSessionRecord.messages,
+      pendingAttachments: [],
+      sessionAttachments: nextSessionAttachments,
       isLoading: true,
       abortControllers: { ...state.abortControllers, [sessionId]: controller },
     }));
@@ -1717,16 +1950,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
     const controller = new AbortController();
     const sessionId = currentSessionId;
 
-    // 2. Truncate history *before* the edited message, then append the replacement content
+    // 2. Truncate history *before* the edited message, preserving its attachmentIds
     const cleanHistory = messages.slice(0, targetUserIdx);
+    const existingUserMessage = messages[targetUserIdx];
     const newUserMessage: ChatMessage = {
       role: "user",
       content: newContent,
       timestamp: Date.now(),
-      isPinned: false,
-      isPruned: false,
+      isPinned: existingUserMessage.isPinned ?? false,
+      isPruned: existingUserMessage.isPruned ?? false,
+      attachmentIds: existingUserMessage.attachmentIds,
     };
     const updatedMessagesWithUser = [...cleanHistory, newUserMessage];
+
+    // Keep session master attachment list in sync with remaining messages
+    const retainedAttachmentIds = Array.from(
+      new Set(updatedMessagesWithUser.flatMap((m) => m.attachmentIds || [])),
+    );
 
     const transientSessionRecord: ChatSession = {
       id: sessionId,
@@ -1734,6 +1974,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         get().sessions.find((s) => s.id === sessionId)?.title ||
         "Active Discussion",
       model,
+      attachmentIds: retainedAttachmentIds,
       messages: [
         ...updatedMessagesWithUser,
         {
@@ -1795,6 +2036,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
     // Truncate the thread history right after the user's setup prompt
     const controller = new AbortController();
     const cleanHistory = messages.slice(0, targetUserIdx + 1);
+    const retainedAttachmentIds = Array.from(
+      new Set(cleanHistory.flatMap((m) => m.attachmentIds || [])),
+    );
 
     // Explicit closure lock for background checkpoint loop
     const sessionId = currentSessionId;
@@ -1815,7 +2059,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((state) => {
       const updatedSessions = state.sessions.map((s) =>
         s.id === sessionId
-          ? { ...s, messages: streamingHistory, updatedAt: Date.now() }
+          ? {
+              ...s,
+              attachmentIds: retainedAttachmentIds,
+              messages: streamingHistory,
+              updatedAt: Date.now(),
+            }
           : s,
       );
       return {
@@ -2318,5 +2567,157 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeArtifactId: newSourceArtifact.id,
       artifacts: [...prev.artifacts, newSourceArtifact],
     }));
+  },
+
+  pendingAttachments: [],
+  sessionAttachments: {},
+
+  attachImagesToDraft: async (files: File[]) => {
+    if (!files || files.length === 0) return [];
+
+    const { currentSessionId, pendingAttachments, sessionAttachments } = get();
+    const targetSessionId = currentSessionId || "draft";
+
+    const createdMetas: SessionImageAttachmentMeta[] = [];
+    const nextSessionMap = { ...sessionAttachments };
+
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) continue;
+
+      const id = crypto.randomUUID();
+      const { width, height } = await getImageDimensions(file);
+      const record: ImageAttachment = {
+        id,
+        sessionId: targetSessionId,
+        name: file.name || `image-${id.slice(0, 8)}`,
+        mimeType: file.type,
+        size: file.size,
+        width,
+        height,
+        blob: file, // raw Blob stored natively in IndexedDB
+        createdAt: Date.now(),
+      };
+
+      await saveImageAttachment(record);
+
+      const previewUrl = URL.createObjectURL(file);
+      const meta = toAttachmentMeta(record, previewUrl);
+      createdMetas.push(meta);
+      nextSessionMap[id] = meta;
+    }
+
+    if (createdMetas.length > 0) {
+      set({
+        pendingAttachments: [...pendingAttachments, ...createdMetas],
+        sessionAttachments: nextSessionMap,
+      });
+    }
+
+    return createdMetas;
+  },
+
+  removePendingImageAttachment: async (attachmentId: string) => {
+    const { pendingAttachments, sessionAttachments, sessions } = get();
+    const target = pendingAttachments.find((a) => a.id === attachmentId);
+    if (target?.previewUrl) {
+      URL.revokeObjectURL(target.previewUrl);
+    }
+
+    const nextPending = pendingAttachments.filter((a) => a.id !== attachmentId);
+    const nextSessionMap = { ...sessionAttachments };
+    delete nextSessionMap[attachmentId];
+
+    set({
+      pendingAttachments: nextPending,
+      sessionAttachments: nextSessionMap,
+    });
+
+    // Only delete from IDB if no saved session/message still references it
+    const isReferenced = sessions.some(
+      (s) =>
+        s.attachmentIds?.includes(attachmentId) ||
+        s.messages.some((m) => m.attachmentIds?.includes(attachmentId)),
+    );
+
+    if (!isReferenced) {
+      await deleteImageAttachmentFromDB(attachmentId).catch((err) => {
+        console.error("Failed to remove orphan draft attachment:", err);
+      });
+    }
+  },
+
+  clearPendingAttachments: async (deleteFromDB = false) => {
+    const { pendingAttachments, sessionAttachments, sessions } = get();
+    const nextSessionMap = { ...sessionAttachments };
+
+    for (const item of pendingAttachments) {
+      if (item.previewUrl) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+      delete nextSessionMap[item.id];
+
+      if (deleteFromDB) {
+        const isReferenced = sessions.some(
+          (s) =>
+            s.attachmentIds?.includes(item.id) ||
+            s.messages.some((m) => m.attachmentIds?.includes(item.id)),
+        );
+        if (!isReferenced) {
+          await deleteImageAttachmentFromDB(item.id).catch(() => {});
+        }
+      }
+    }
+
+    set({
+      pendingAttachments: [],
+      sessionAttachments: nextSessionMap,
+    });
+  },
+
+  loadSessionAttachments: async (sessionId: string) => {
+    if (!sessionId) return;
+
+    try {
+      const records = await getImageAttachmentsBySession(sessionId);
+      const { sessionAttachments } = get();
+      const nextMap = { ...sessionAttachments };
+
+      // Revoke prior URLs for this session before recreating to avoid leaks
+      for (const [key, existing] of Object.entries(nextMap)) {
+        if (existing.sessionId === sessionId) {
+          if (existing.previewUrl) URL.revokeObjectURL(existing.previewUrl);
+          delete nextMap[key];
+        }
+      }
+
+      for (const record of records) {
+        const previewUrl = URL.createObjectURL(record.blob);
+        nextMap[record.id] = toAttachmentMeta(record, previewUrl);
+      }
+
+      set({ sessionAttachments: nextMap });
+    } catch (err) {
+      console.error("Failed to load session attachments:", err);
+    }
+  },
+
+  revokeSessionAttachmentUrls: (sessionId?: string) => {
+    const { sessionAttachments } = get();
+    const nextMap = { ...sessionAttachments };
+    let changed = false;
+
+    for (const [id, meta] of Object.entries(nextMap)) {
+      if (!sessionId || meta.sessionId === sessionId) {
+        if (meta.previewUrl) {
+          URL.revokeObjectURL(meta.previewUrl);
+        }
+        delete nextMap[id];
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      set({ sessionAttachments: nextMap });
+    }
   },
 }));
