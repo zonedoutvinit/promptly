@@ -1,3 +1,4 @@
+//src/renderer/src/service/webSearch.ts
 export interface SearchResult {
   title: string;
   snippet: string;
@@ -110,3 +111,25 @@ export async function searchWeb(
     return [];
   }
 }
+
+export const formatSearchResults = (
+  results: Array<{ title: string; snippet: string; url: string }>,
+): string => {
+  let contextString = "You have access to recent web search results.\n";
+  contextString += "Use them only if they help answer the user's request.\n";
+  contextString +=
+    "If they conflict with your internal knowledge, mention the uncertainty.\n\n";
+  contextString += "Web Search Results\n\n";
+
+  results.forEach((res, index) => {
+    contextString += `Result ${index + 1}\n\n`;
+    contextString += `Title: ${res.title}\n`;
+    contextString += `Summary: ${res.snippet}\n`;
+    contextString += `URL: ${res.url}\n`;
+    if (index < results.length - 1) {
+      contextString += "\n-------------------\n\n";
+    }
+  });
+
+  return contextString;
+};

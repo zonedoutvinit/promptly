@@ -1,5 +1,128 @@
 // src/renderer/src/types/index.ts
+import { NormalizedDocument, PreprocessTrigger } from "@preprocessing/types";
 import React from "react";
+import { StateCreator } from "zustand";
+
+export interface ChatState {
+  sessions: ChatSession[];
+  currentSessionId: string | null;
+  messages: ChatMessage[];
+  isLoading: boolean;
+  model: string;
+  availableModels: string[];
+  settings: EngineSettings;
+  theme: string;
+  customPersonas: SystemProfile[];
+  // Keyed map tracking concurrent background stream terminations cleanly
+  abortControllers: Record<string, AbortController>;
+
+  fetchModels: () => Promise<void>;
+  setModel: (model: string) => void;
+  setTheme: (theme: string) => void;
+
+  modelCapabilities: ModelCapability[];
+  modelCapabilitiesCache: Record<string, ModelCapability[]>; // key: `${provider}:${model}`
+  isFetchingCapabilities: boolean;
+  fetchModelCapabilities: (modelName?: string) => Promise<void>;
+
+  // 🔄 Multi-Provider Real-time Orchestration
+  setProvider: (provider: ProviderType) => Promise<void>;
+  updateProviderConfig: (
+    provider: ProviderType,
+    config: Partial<ProviderConfig>,
+    rawKey?: string,
+  ) => Promise<void>;
+
+  // 🎭 Persona Management Operations
+  addPersona: (persona: Omit<SystemProfile, "id">) => void;
+  updatePersona: (id: string, updated: Partial<SystemProfile>) => void;
+  deletePersona: (id: string) => void;
+
+  createNewSession: () => void;
+  selectSession: (id: string) => void;
+  deleteSession: (id: string) => Promise<void>;
+  sendMessage: (content: string) => Promise<void>;
+  // Accepts an optional specific sessionId to halt background updates
+  stopGeneration: (id?: string) => void;
+  loadSessionsFromStorage: () => Promise<void>;
+  toggleMessagePin: (index: number) => Promise<void>;
+  toggleMessagePrune: (index: number) => Promise<void>;
+  getContextWindowLimit: () => number;
+
+  onUpdateUserMessage: (index: number, newContent: string) => Promise<void>;
+  onRegenerateFromCheckpoint: (
+    index: number,
+    overrides: {
+      temperature: number;
+      topP: number;
+      frequencyPenalty: number;
+      presencePenalty: number;
+    },
+  ) => Promise<void>;
+
+  isFetchingModels: boolean;
+  providerError: string | null;
+  testProviderConnection: (
+    provider: ProviderType,
+  ) => Promise<{ success: boolean; message: string }>;
+
+  // Search Config State
+  search: {
+    enabled: boolean;
+    maxResults: number;
+    status: SearchStatus;
+  };
+  // Actions
+  setSearchEnabled: (enabled: boolean) => void;
+  setSearchMaxResults: (count: number) => void;
+
+  workspaceEnabled: boolean;
+  artifacts: WorkspaceArtifact[];
+  activeArtifactId: string | null;
+  activeWorkspaceSelection: SelectionRange | null;
+
+  setWorkspaceEnabled: (enabled: boolean) => void;
+  setActiveArtifact: (id: string | null) => void;
+  setActiveWorkspaceSelection: (selection: SelectionRange | null) => void;
+  loadArtifactsForSession: (sessionId: string) => Promise<void>;
+  createWorkspaceArtifact: (
+    title?: string,
+    language?: string,
+    content?: string,
+    source?: "user" | "assistant" | "preprocess",
+  ) => Promise<WorkspaceArtifact | null>;
+  updateWorkspaceArtifact: (updated: WorkspaceArtifact) => Promise<void>;
+  deleteWorkspaceArtifact: (id: string) => Promise<void>;
+  buildWorkspacePromptContext: (userPrompt: string) => {
+    systemDirective: string | undefined;
+    enrichedUserPrompt: string;
+  };
+  applyModelWorkspaceOutput: (
+    rawAssistantText: string,
+    userPrompt?: string,
+  ) => Promise<{
+    cleanedChatText: string;
+    appliedCount: number;
+    failedPatches: number;
+  }>;
+  highlightedCitation: HighlightedCitation | null;
+  clearHighlightedCitation: () => void;
+  openRagCitationInCanvas: (
+    citationIndex: number,
+    messageIndex?: number,
+  ) => Promise<void>;
+
+  pendingAttachments: SessionImageAttachmentMeta[];
+  sessionAttachments: Record<string, SessionImageAttachmentMeta>; // keyed by attachment id
+
+  attachImagesToDraft: (files: File[]) => Promise<SessionImageAttachmentMeta[]>;
+  removePendingImageAttachment: (attachmentId: string) => Promise<void>;
+  clearPendingAttachments: (deleteFromDB?: boolean) => Promise<void>;
+  loadSessionAttachments: (sessionId: string) => Promise<void>;
+  revokeSessionAttachmentUrls: (sessionId?: string) => void;
+}
+
+export type AppSlice<TSlice> = StateCreator<ChatState, [], [], TSlice>;
 
 // ============================================================================
 // CHAT & CONVERSATION
@@ -89,6 +212,46 @@ export interface StreamingConfig {
 
 export type ModelCapability = "tools" | "vision" | "thinking" | "completion";
 
+export interface PendingImageChoice {
+  trigger: PreprocessTrigger;
+  file: File;
+  sourceName: string;
+  previewUrl: string;
+}
+
+export interface UseMediaIngressOptions {
+  showWelcome: boolean | null;
+  hasVision: boolean;
+  attachImagesToDraft?: (files: File[]) => Promise<unknown>;
+  createWorkspaceArtifact?: (
+    title?: string,
+    language?: string,
+    content?: string,
+    source?: "user" | "assistant" | "preprocess",
+  ) => Promise<unknown>;
+  setInput: React.Dispatch<React.SetStateAction<string>>;
+  setIsWorkspaceInspectMode: React.Dispatch<React.SetStateAction<boolean>>;
+}
+
+export interface MediaModalsProps {
+  isModalBlocking: boolean;
+  isPreprocessing: boolean;
+  preprocessingLabel: string;
+  pendingImageChoice: {
+    trigger: PreprocessTrigger;
+    file: File;
+    sourceName: string;
+    previewUrl: string;
+  } | null;
+  pendingDoc: NormalizedDocument | null;
+  onDismissImageChoice: () => void;
+  onChooseAttachImage: () => void;
+  onChoosePreprocessImage: () => void;
+  onDismissPendingModal: () => void;
+  onChoosePendingCanvas: () => void;
+  onChoosePendingPrompt: () => void;
+}
+
 // ============================================================================
 // WORKSPACE & CANVAS
 // ============================================================================
@@ -128,6 +291,13 @@ export interface WorkspaceArtifact {
   versions: ArtifactVersion[];
   currentVersion: number;
   updatedAt: number;
+}
+
+export interface WorkspaceStateSlice {
+  workspaceEnabled: boolean;
+  artifacts: WorkspaceArtifact[];
+  activeArtifactId: string | null;
+  activeWorkspaceSelection: SelectionRange | null;
 }
 
 export interface SelectionRange {

@@ -1,5 +1,4 @@
 // src/components/WorkspaceCanvas.tsx
-import { normalizeWorkspaceLanguage } from "@renderer/store";
 import {
   ArtifactVersion,
   isHostExecutableLanguage,
@@ -17,6 +16,7 @@ import {
   runSandboxWithSelfCorrection,
 } from "@renderer/utils/sandboxRetryLoop";
 import { computeLineDiff } from "@renderer/utils/streamSanitizers";
+import { normalizeWorkspaceLanguage } from "@renderer/utils/workspaceHelpers";
 import {
   Check,
   Columns2,

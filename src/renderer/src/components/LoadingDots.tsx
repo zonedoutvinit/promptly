@@ -1,3 +1,4 @@
+//src/renderer/src/components/LoadingDots.tsx
 import { LoadingDotsProps } from "@renderer/types";
 import React from "react";
 

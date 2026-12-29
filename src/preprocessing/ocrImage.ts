@@ -5,6 +5,7 @@ import {
   normalizeLineBreaksAndWhitespace,
 } from "./normalizeText";
 import { NormalizedDocument, PreprocessInput } from "./types";
+import { sourceToBytesAndMime } from "../renderer/src/utils/chatHelpers";
 
 export interface OcrRecognitionResult {
   /** Extracted raw text with line breaks preserved where possible */
@@ -236,3 +237,49 @@ export function createOcrAdapterChain(
     },
   };
 }
+
+export const systemIpcOcrAdapter: OcrEngineAdapter = {
+  async recognize(source) {
+    const ocrSystem = window.electronAPI?.ocrSystem;
+    if (!ocrSystem) {
+      return { text: "" };
+    }
+
+    const encoded = await sourceToBytesAndMime(source);
+    if (!encoded) {
+      return { text: "" };
+    }
+
+    return ocrSystem(encoded);
+  },
+};
+
+export const lazyTesseractOcrAdapter: OcrEngineAdapter = {
+  async recognize(source) {
+    const input = source.file ?? source.dataUrl;
+    if (!input) {
+      return { text: "" };
+    }
+
+    const tesseractModule = await import("tesseract.js");
+    const recognizeFn =
+      tesseractModule.recognize ?? tesseractModule.default?.recognize;
+
+    if (!recognizeFn) {
+      throw new Error("tesseract.js recognize API unavailable.");
+    }
+
+    const result = await recognizeFn(input, "eng");
+    const rawConfidence = result?.data?.confidence;
+    const confidence =
+      typeof rawConfidence === "number"
+        ? Math.max(0, Math.min(1, rawConfidence / 100))
+        : undefined;
+
+    return {
+      text: result?.data?.text || "",
+      confidence,
+      note: "Extracted via Tesseract WASM fallback.",
+    };
+  },
+};

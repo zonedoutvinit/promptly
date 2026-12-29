@@ -1,6 +1,5 @@
 // src/components/settings/EngineConfigTab.tsx
 import React, { useState } from "react";
-import { ProviderType } from "../../store";
 import { useChatStore } from "../../store";
 import {
   Check,
@@ -11,6 +10,7 @@ import {
   Cpu,
   Zap,
 } from "lucide-react";
+import { ProviderType } from "@renderer/types";
 
 interface EngineConfigTabProps {
   provider: ProviderType;

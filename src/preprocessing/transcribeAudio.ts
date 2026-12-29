@@ -5,6 +5,7 @@ import {
   normalizeLineBreaksAndWhitespace,
 } from "./normalizeText";
 import { NormalizedDocument, PreprocessInput } from "./types";
+import { fileToBytes } from "../renderer/src/utils/chatHelpers";
 
 export interface AudioTranscriptionResult {
   /** Transcribed speech text */
@@ -200,3 +201,95 @@ export async function transcribeAudio(
     warnings,
   });
 }
+
+export async function audioFileTo16kMonoFloat32(
+  file: File | Blob,
+): Promise<Float32Array> {
+  const arrayBuffer = await file.arrayBuffer();
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext })
+      .webkitAudioContext;
+  const decodeCtx = new AudioCtx();
+
+  try {
+    const decoded = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+    const targetSampleRate = 16_000;
+    const length = Math.max(1, Math.ceil(decoded.duration * targetSampleRate));
+    const offlineCtx = new OfflineAudioContext(1, length, targetSampleRate);
+    const source = offlineCtx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(offlineCtx.destination);
+    source.start(0);
+    const rendered = await offlineCtx.startRendering();
+    return rendered.getChannelData(0);
+  } finally {
+    await decodeCtx.close().catch(() => {});
+  }
+}
+
+export const ipcAudioAdapter: AudioEngineAdapter = {
+  async transcribe(source) {
+    if (!source.file) {
+      return { text: "" };
+    }
+
+    const transcribeFn = window.electronAPI?.transcribeAudio;
+    if (!transcribeFn) {
+      return { text: "" };
+    }
+
+    const bytes = await fileToBytes(source.file);
+    const fileName =
+      source.sourceName ||
+      (source.file instanceof File ? source.file.name : undefined);
+
+    return transcribeFn({
+      bytes,
+      mimeType: source.file.type || "audio/wav",
+      fileName,
+    });
+  },
+};
+
+let whisperPipelinePromise: Promise<
+  (audio: Float32Array) => Promise<{ text?: string } | Array<{ text?: string }>>
+> | null = null;
+
+async function getLazyWhisperTranscriber() {
+  if (!whisperPipelinePromise) {
+    whisperPipelinePromise = (async () => {
+      const transformers = await import("@huggingface/transformers");
+      const asr = await transformers.pipeline(
+        "automatic-speech-recognition",
+        "onnx-community/whisper-base.en",
+      );
+      return async (audio: Float32Array) =>
+        (await asr(audio)) as { text?: string } | Array<{ text?: string }>;
+    })().catch((err) => {
+      whisperPipelinePromise = null;
+      throw err;
+    });
+  }
+  return whisperPipelinePromise;
+}
+
+export const lazyTransformersAudioAdapter: AudioEngineAdapter = {
+  async transcribe(source) {
+    if (!source.file) {
+      return { text: "" };
+    }
+
+    const pcm16k = await audioFileTo16kMonoFloat32(source.file);
+    const transcriber = await getLazyWhisperTranscriber();
+    const raw = await transcriber(pcm16k);
+    const text = Array.isArray(raw)
+      ? raw.map((item) => item?.text ?? "").join(" ")
+      : (raw?.text ?? "");
+
+    return {
+      text,
+      note: "Transcribed via bundled @huggingface/transformers (whisper-base.en).",
+    };
+  },
+};

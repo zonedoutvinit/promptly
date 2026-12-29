@@ -1,6 +1,5 @@
 // src/components/settings/PersonasTab.tsx
 import React from "react";
-import { SystemProfile } from "../../store";
 import {
   Plus,
   Trash2,
@@ -12,6 +11,7 @@ import {
   BrainCircuit,
   Terminal,
 } from "lucide-react";
+import { SystemProfile } from "@renderer/types";
 
 const IconMap: Record<string, React.ComponentType<any>> = {
   Sparkles,

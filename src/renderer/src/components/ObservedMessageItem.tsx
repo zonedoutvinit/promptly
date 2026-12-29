@@ -1,3 +1,4 @@
+//src/renderer/src/components/ObservedMessageItem.tsx
 import {
   Check,
   ChevronDown,

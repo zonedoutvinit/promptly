@@ -1,3 +1,4 @@
+//src/renderer/src/components/CitationPills.tsx
 import React from "react";
 
 export function renderTextWithCitations(

@@ -1,5 +1,7 @@
 // src/utils/chatHelpers.ts
 
+import { ImageAttachment, SessionImageAttachmentMeta } from "@renderer/types";
+
 export const genericOptions = [
   {
     label: "Deepen Analysis",
@@ -396,3 +398,91 @@ export const getModelSuggestedPrompts = (
 
   return suggestions.reverse();
 };
+
+export const isHtmlFile = (file: File): boolean => {
+  return file.type === "text/html" || /\.html?$/i.test(file.name);
+};
+
+export const isImageFile = (file: File): boolean => {
+  return (
+    file.type.startsWith("image/") ||
+    /\.(png|jpe?g|webp|bmp|gif|tiff?)$/i.test(file.name)
+  );
+};
+
+export const isAudioFile = (file: File): boolean => {
+  return (
+    file.type.startsWith("audio/") ||
+    /\.(wav|mp3|m4a|ogg|webm|flac)$/i.test(file.name)
+  );
+};
+
+export const looksLikeHtmlMarkup = (text: string): boolean => {
+  return /<(?:!doctype|html|head|body|main|article|section|div|p|h[1-6]|ul|ol|li|table|pre|code|a|img)\b/i.test(
+    text,
+  );
+};
+
+export async function fileToBytes(file: File | Blob): Promise<Uint8Array> {
+  const buffer = await file.arrayBuffer();
+  return new Uint8Array(buffer);
+}
+
+export async function sourceToBytesAndMime(source: {
+  file?: File | Blob;
+  dataUrl?: string;
+}): Promise<{ bytes: Uint8Array; mimeType?: string } | null> {
+  if (source.file) {
+    return {
+      bytes: await fileToBytes(source.file),
+      mimeType: source.file.type || "image/png",
+    };
+  }
+
+  if (source.dataUrl) {
+    const match = /^data:([^;]+);base64,(.+)$/i.exec(source.dataUrl.trim());
+    if (!match) return null;
+    const mimeType = match[1];
+    const binary = atob(match[2]);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return { bytes, mimeType };
+  }
+
+  return null;
+}
+
+// Helper: read natural image dimensions without mutating the Blob
+export const getImageDimensions = (
+  blob: Blob,
+): Promise<{ width?: number; height?: number }> =>
+  new Promise((resolve) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => {
+      resolve({});
+      URL.revokeObjectURL(url);
+    };
+    img.src = url;
+  });
+
+export const toAttachmentMeta = (
+  record: ImageAttachment,
+  previewUrl?: string,
+): SessionImageAttachmentMeta => ({
+  id: record.id,
+  sessionId: record.sessionId,
+  name: record.name,
+  mimeType: record.mimeType,
+  size: record.size,
+  width: record.width,
+  height: record.height,
+  createdAt: record.createdAt,
+  previewUrl,
+});
