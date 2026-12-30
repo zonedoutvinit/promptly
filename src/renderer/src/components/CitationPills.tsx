@@ -26,21 +26,30 @@ export function renderTextWithCitations(
       return (
         <span
           key={`cite-group-${i}`}
-          className="inline-flex items-center align-baseline mx-0.5 gap-1"
+          className="inline-flex items-center align-middle mx-1 gap-1 select-none"
         >
           {nums.map((citationNum, j) => (
-            <button
+            <span
               key={`cite-${citationNum}-${i}-${j}`}
-              type="button"
+              role="button"
+              tabIndex={0}
               onClick={(e) => {
                 e.stopPropagation();
                 onSelectCitation?.(citationNum);
               }}
-              title={`Inspect Source ${citationNum} in Canvas`}
-              className="inline-flex items-center align-baseline px-1.5 py-0.2 rounded-md text-[10px] font-mono font-semibold bg-theme-accent/15 hover:bg-theme-accent/25 text-theme-accent border border-theme-accent/35 transition-colors cursor-pointer"
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectCitation?.(citationNum);
+                }
+              }}
+              aria-label={`Inspect source ${citationNum} in Canvas`}
+              title={`Source ${citationNum} · Open in Canvas`}
+              className="inline-flex items-center justify-center p-1 rounded-[5px] text-[10px] font-medium tabular-nums leading-none text-theme-accent bg-theme-panel/90 hover:bg-theme-accent/15 border border-theme-border/80 hover:border-theme-accent/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-theme-accent transition-colors cursor-pointer"
             >
-              cite:{citationNum}
-            </button>
+              {citationNum}
+            </span>
           ))}
         </span>
       );

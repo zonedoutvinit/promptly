@@ -1,16 +1,16 @@
 //src/renderer/src/hooks/useMediaIngress.ts
-import React, { useCallback, useEffect, useRef, useState } from "react";
 import { htmlToMarkdown } from "@preprocessing/htmlToMarkdown";
 import { ocrImage } from "@preprocessing/ocrImage";
 import { transcribeAudio } from "@preprocessing/transcribeAudio";
 import { NormalizedDocument, PreprocessTrigger } from "@preprocessing/types";
+import { PendingImageChoice, UseMediaIngressOptions } from "@renderer/types";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   isAudioFile,
   isHtmlFile,
   isImageFile,
   looksLikeHtmlMarkup,
 } from "../utils/chatHelpers";
-import { PendingImageChoice, UseMediaIngressOptions } from "@renderer/types";
 
 const waitForNextPaint = () =>
   new Promise<void>((resolve) => {

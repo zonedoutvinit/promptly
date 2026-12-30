@@ -1,13 +1,10 @@
 //src/renderer/src/store/sessionsSlice.ts
+import {
+  formatRetrievedContext,
+  retrieveRelevantChunks,
+} from "@renderer/rag/retriever";
 import { executeStreamingInference } from "@renderer/service/inference";
-import type {
-  AppSlice,
-  ChatMessage,
-  ChatSession,
-  ChatState,
-  RagCitation,
-  WorkspaceArtifact,
-} from "../types";
+import { formatSearchResults, searchWeb } from "@renderer/service/webSearch";
 import {
   deleteArtifactFromDB,
   deleteRagDocumentFromDB,
@@ -19,11 +16,14 @@ import {
   saveImageAttachment,
   saveSession,
 } from "@renderer/utils/db";
-import { formatSearchResults, searchWeb } from "@renderer/service/webSearch";
-import {
-  formatRetrievedContext,
-  retrieveRelevantChunks,
-} from "@renderer/rag/retriever";
+import type {
+  AppSlice,
+  ChatMessage,
+  ChatSession,
+  ChatState,
+  RagCitation,
+  WorkspaceArtifact,
+} from "../types";
 
 export type SessionsSlice = Pick<
   ChatState,

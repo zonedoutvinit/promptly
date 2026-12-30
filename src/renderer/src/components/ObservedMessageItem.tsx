@@ -1,21 +1,14 @@
 //src/renderer/src/components/ObservedMessageItem.tsx
-import {
-  Check,
-  ChevronDown,
-  FileCode2,
-  Pencil,
-  RotateCcw,
-  X,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { ObservedItemProps } from "@renderer/types";
+import { Check, ChevronDown, FileCode2, Pencil, X } from "lucide-react";
 import React, { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import { useChatStore } from "../store";
 import { renderTextWithCitations } from "./CitationPills";
+import { ImageLightboxModal } from "./ImageLightboxModal";
 import { LoadingDots } from "./LoadingDots";
 import { ResponseTuningPopover } from "./ResponseTuningPopover";
-import { useChatStore } from "../store";
-import { ObservedItemProps } from "@renderer/types";
+import { CodeBlock } from "./CodeBlock";
 
 export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
   msg,
@@ -46,7 +39,6 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
   const [lightboxAttachmentId, setLightboxAttachmentId] = useState<
     string | null
   >(null);
-  const [zoomLevel, setZoomLevel] = useState(1);
 
   const [isTuning, setIsTuning] = useState(false);
   // Tracks if the dropdown opens above or below the cog
@@ -62,13 +54,6 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
   const editTextAreaRef = useRef<HTMLTextAreaElement>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
 
-  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
-  const [isPanning, setIsPanning] = useState(false);
-  const panStartRef = useRef({ x: 0, y: 0 });
-  const backdropClickRef = useRef(false);
-  const movedDuringPanRef = useRef(false);
-  const suppressNextClickRef = useRef(false);
-
   const isUser = msg.role === "user";
 
   const messageAttachments = isUser
@@ -78,7 +63,7 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
     : [];
 
   const activeLightboxAttachment = lightboxAttachmentId
-    ? sessionAttachments[lightboxAttachmentId]
+    ? (sessionAttachments[lightboxAttachmentId] ?? null)
     : null;
 
   const artifactBadgeLabel = !isUser
@@ -96,7 +81,13 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
     setLocalFreqPenalty(msg.frequencyPenalty ?? 0.0);
     setLocalPresPenalty(msg.presencePenalty ?? 0.0);
     setEditContent(msg.content);
-  }, [msg]);
+  }, [
+    msg.content,
+    msg.frequencyPenalty,
+    msg.presencePenalty,
+    msg.temperature,
+    msg.topP,
+  ]);
 
   // Intersection Observer for performance virtualization
   useEffect(() => {
@@ -158,39 +149,6 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
     }
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, [isTuning, idx]);
-
-  // Escape key closes lightbox modal
-  useEffect(() => {
-    if (!lightboxAttachmentId) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setLightboxAttachmentId(null);
-        setZoomLevel(1);
-        setPanOffset({ x: 0, y: 0 });
-        setIsPanning(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxAttachmentId]);
-
-  const openLightbox = (attachmentId: string) => {
-    setZoomLevel(1);
-    setPanOffset({ x: 0, y: 0 });
-    setIsPanning(false);
-    movedDuringPanRef.current = false;
-    suppressNextClickRef.current = false;
-    setLightboxAttachmentId(attachmentId);
-  };
-
-  const closeLightbox = () => {
-    setLightboxAttachmentId(null);
-    setZoomLevel(1);
-    setPanOffset({ x: 0, y: 0 });
-    setIsPanning(false);
-    movedDuringPanRef.current = false;
-    suppressNextClickRef.current = false;
-  };
 
   // UI Action Handlers
   const handleStartEditing = () => {
@@ -262,7 +220,9 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
         }`}
       >
         {/* Upper Meta Info Header Bar */}
-        <div className="flex items-center justify-between border-b border-theme-border/30 pb-2 mb-2 select-none gap-2">
+        <div
+          className={`flex items-center justify-between border-b border-theme-border/30 pb-2 select-none gap-2 ${isUser || !msg.thinking ? "mb-2" : "mb-0"}`}
+        >
           <div className="flex items-center gap-2 flex-wrap">
             <span
               className={`text-[10px] font-bold tracking-wider uppercase ${isUser ? "text-theme-muted" : "text-theme-accent"}`}
@@ -276,7 +236,7 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
                   <button
                     key={att.id}
                     type="button"
-                    onClick={() => openLightbox(att.id)}
+                    onClick={() => setLightboxAttachmentId(att.id)}
                     title={`View ${att.name}`}
                     aria-label={`View attachment ${att.name}`}
                     className="h-6.25 w-6.25 rounded-md overflow-hidden border border-theme-border/70 hover:border-theme-accent bg-theme-bg flex items-center justify-center transition-colors cursor-pointer shrink-0"
@@ -310,7 +270,7 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
             )}
 
             {!isUser && activeArtifactAction && (
-              <div className="mb-2 inline-flex items-center gap-2 text-xs font-mono text-theme-accent bg-theme-accent/10 border border-theme-accent/25 px-2.5 py-1 rounded-lg">
+              <div className="inline-flex items-center gap-2 text-xs font-mono text-theme-accent bg-theme-accent/10 border border-theme-accent/25 px-2.5 py-1 rounded-lg">
                 <LoadingDots />
                 <span>{activeArtifactAction}</span>
               </div>
@@ -445,23 +405,23 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
             </div>
           ) : (
             msg.content && (
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-theme-text break-all">
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-theme-text wrap-break-word">
                 {msg.content}
               </p>
             )
           )
         ) : (
-          <div className="prose prose-invert prose-sm max-w-none text-theme-text leading-relaxed text-left w-full overflow-hidden break-all">
+          <div className="prose prose-invert prose-sm max-w-none text-theme-text leading-relaxed text-left w-full min-w-0 overflow-hidden wrap-break-word space-y-2.5">
             {msg.thinking && (
               <details
                 open={isThinkingOpen}
                 onToggle={(e) => {
                   setIsThinkingOpen(e.currentTarget.open);
                 }}
-                className="mb-4 border border-theme-border/30 rounded-lg bg-theme-panel/20 group/thinking"
+                className="my-2 border border-theme-border/40 rounded-lg bg-theme-panel/25 group/thinking overflow-hidden"
               >
-                <summary className="list-none flex items-center gap-2 px-3 py-1.5 cursor-pointer text-theme-muted hover:text-theme-accent transition-colors rounded-lg">
-                  <span className="text-[9px] font-medium uppercase tracking-widest opacity-80 grow">
+                <summary className="list-none flex items-center gap-2 px-3 py-1.5 cursor-pointer text-theme-muted hover:text-theme-accent transition-colors">
+                  <span className="text-[9px] font-medium uppercase tracking-widest opacity-85 grow">
                     Internal Reasoning
                   </span>
                   {isLoading &&
@@ -470,18 +430,14 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
                     )}
                   <ChevronDown className="w-3 h-3 transition-transform group-open/thinking:rotate-180" />
                 </summary>
-                <div className="p-3 border-t border-theme-border/20 text-xs text-theme-muted italic font-mono bg-theme-bg/50 break-all">
+                <div className="p-3 border-t border-theme-border/30 text-xs text-theme-muted italic font-mono bg-theme-bg/60 overflow-x-auto space-y-2">
                   <ReactMarkdown
                     components={{
                       p: ({ children }) => (
-                        <p className="wrap-break-word [word-break:normal]">
-                          {children}
-                        </p>
+                        <p className="wrap-break-word m-0">{children}</p>
                       ),
                       li: ({ children }) => (
-                        <li className="wrap-break-word [word-break:normal]">
-                          {children}
-                        </li>
+                        <li className="wrap-break-word">{children}</li>
                       ),
                     }}
                   >
@@ -493,20 +449,46 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
 
             <ReactMarkdown
               components={{
+                h1: ({ children }) => (
+                  <h1 className="text-lg font-semibold text-theme-text mt-4 mb-2 pb-1 border-b border-theme-border/40 first:mt-0">
+                    {renderTextWithCitations(children, onSelectCitation)}
+                  </h1>
+                ),
+                h2: ({ children }) => (
+                  <h2 className="text-base font-semibold text-theme-text mt-3.5 mb-1.5 first:mt-0">
+                    {renderTextWithCitations(children, onSelectCitation)}
+                  </h2>
+                ),
+                h3: ({ children }) => (
+                  <h3 className="text-sm font-semibold text-theme-accent mt-3 mb-1 first:mt-0">
+                    {renderTextWithCitations(children, onSelectCitation)}
+                  </h3>
+                ),
                 p: ({ children }) => (
-                  <p className="wrap-break-word [word-break:normal] m-0">
+                  <p className="wrap-break-word my-2 first:mt-0 last:mb-0">
                     {renderTextWithCitations(children, onSelectCitation)}
                   </p>
                 ),
                 li: ({ children }) => (
-                  <li className="wrap-break-word [word-break:normal]">
+                  <li className="wrap-break-word my-0.5">
                     {renderTextWithCitations(children, onSelectCitation)}
                   </li>
                 ),
                 blockquote: ({ children }) => (
-                  <blockquote className="border-l-2 border-theme-accent/40 pl-3 my-2 italic text-theme-muted">
+                  <blockquote className="border-l-2 border-theme-accent/60 bg-theme-panel/30 rounded-r-md pl-3 pr-2 py-1.5 my-2.5 italic text-theme-muted">
                     {renderTextWithCitations(children, onSelectCitation)}
                   </blockquote>
+                ),
+                hr: () => <hr className="my-4 border-theme-border/50" />,
+                a: ({ href, children }) => (
+                  <a
+                    href={href}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-theme-accent underline decoration-theme-accent/50 underline-offset-2 hover:decoration-theme-accent"
+                  >
+                    {children}
+                  </a>
                 ),
                 strong: ({ children }) => (
                   <strong className="font-semibold text-theme-text">
@@ -518,31 +500,51 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
                     {renderTextWithCitations(children, onSelectCitation)}
                   </em>
                 ),
+                table: ({ children }) => (
+                  <div className="my-3 w-full overflow-x-auto rounded-lg border border-theme-border/50">
+                    <table className="w-full border-collapse text-xs text-left">
+                      {children}
+                    </table>
+                  </div>
+                ),
+                th: ({ children }) => (
+                  <th className="px-2.5 py-1.5 bg-theme-panel/70 border-b border-theme-border/60 font-semibold text-theme-text">
+                    {renderTextWithCitations(children, onSelectCitation)}
+                  </th>
+                ),
                 td: ({ children }) => (
-                  <td className="px-2 py-1 border border-theme-border/40">
+                  <td className="px-2.5 py-1.5 border-b border-theme-border/30">
                     {renderTextWithCitations(children, onSelectCitation)}
                   </td>
                 ),
                 ol: ({ children }) => (
-                  <ol className="wrap-break-word [word-break:normal] list-decimal pl-4">
+                  <ol className="wrap-break-word list-decimal pl-5 my-2 space-y-1">
                     {children}
                   </ol>
                 ),
                 ul: ({ children }) => (
-                  <ul className="wrap-break-word [word-break:normal] list-disc pl-4">
+                  <ul className="wrap-break-word list-disc pl-5 my-2 space-y-1">
                     {children}
                   </ul>
                 ),
-                pre: ({ children }) => (
-                  <pre className="whitespace-pre-wrap wrap-break-word [word-break:normal] w-full overflow-hidden bg-theme-bg/60 p-3 rounded-lg border border-theme-border/40 my-2">
-                    {children}
-                  </pre>
-                ),
-                code: ({ children }) => (
-                  <code className="wrap-break-word whitespace-pre-wrap [word-break:normal] bg-theme-bg/80 px-1 py-0.5 rounded font-mono text-xs text-theme-accent">
-                    {children}
-                  </code>
-                ),
+                pre: ({ children }) => <>{children}</>,
+                code: ({ className, children }) => {
+                  const isFencedBlock =
+                    Boolean(className && /language-/i.test(className)) ||
+                    (typeof children === "string" && children.includes("\n"));
+
+                  if (isFencedBlock) {
+                    return (
+                      <CodeBlock className={className}>{children}</CodeBlock>
+                    );
+                  }
+
+                  return (
+                    <code className="px-1.5 py-0.5 rounded bg-theme-bg/90 border border-theme-border/40 font-mono text-[12px] text-theme-accent">
+                      {children}
+                    </code>
+                  );
+                },
               }}
             >
               {msg.content || ""}
@@ -551,179 +553,10 @@ export const ObservedMessageItem: React.FC<ObservedItemProps> = ({
         )}
       </div>
 
-      {/* Full-Screen Attachment Lightbox Modal (Pointer Pan + Zoom) */}
-      {activeLightboxAttachment && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={activeLightboxAttachment.name}
-          onPointerDown={(e) => {
-            backdropClickRef.current = e.target === e.currentTarget;
-          }}
-          onClick={(e) => {
-            if (suppressNextClickRef.current) {
-              suppressNextClickRef.current = false;
-              backdropClickRef.current = false;
-              return;
-            }
-            if (
-              e.target === e.currentTarget &&
-              backdropClickRef.current &&
-              !movedDuringPanRef.current
-            ) {
-              closeLightbox();
-            }
-            backdropClickRef.current = false;
-            movedDuringPanRef.current = false;
-          }}
-          onPaste={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          }}
-          className="fixed inset-0 z-120 h-screen w-screen flex flex-col bg-black/70 backdrop-blur-md select-none overflow-hidden"
-        >
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => e.stopPropagation()}
-            className="shrink-0 flex items-center justify-between px-4 py-3 border-b border-white/10 bg-theme-panel/80 text-theme-text"
-          >
-            <div className="min-w-0">
-              <p className="text-xs font-mono font-semibold truncate">
-                {activeLightboxAttachment.name}
-              </p>
-              <p className="text-[10px] font-mono text-theme-muted">
-                {Math.round(zoomLevel * 100)}%
-                {zoomLevel > 1 ? " · drag to pan" : ""}
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setZoomLevel((z) => {
-                    const next = Math.max(0.5, z - 0.25);
-                    if (next <= 1) setPanOffset({ x: 0, y: 0 });
-                    return next;
-                  });
-                }}
-                title="Zoom out"
-                className="p-1.5 rounded-lg bg-theme-bg/70 hover:bg-theme-bg text-theme-text cursor-pointer"
-              >
-                <ZoomOut className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setZoomLevel((z) => Math.min(4, z + 0.25))}
-                title="Zoom in"
-                className="p-1.5 rounded-lg bg-theme-bg/70 hover:bg-theme-bg text-theme-text cursor-pointer"
-              >
-                <ZoomIn className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setZoomLevel(1);
-                  setPanOffset({ x: 0, y: 0 });
-                }}
-                title="Reset zoom & pan"
-                className="p-1.5 rounded-lg bg-theme-bg/70 hover:bg-theme-bg text-theme-text cursor-pointer"
-              >
-                <RotateCcw className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={closeLightbox}
-                title="Close"
-                className="p-1.5 rounded-lg bg-theme-bg/70 hover:bg-theme-bg text-theme-text cursor-pointer ml-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <div
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              backdropClickRef.current = false;
-              movedDuringPanRef.current = false;
-              if (zoomLevel <= 1) return;
-              e.currentTarget.setPointerCapture(e.pointerId);
-              setIsPanning(true);
-              panStartRef.current = {
-                x: e.clientX - panOffset.x,
-                y: e.clientY - panOffset.y,
-              };
-            }}
-            onPointerMove={(e) => {
-              if (!isPanning || zoomLevel <= 1) return;
-              const nextX = e.clientX - panStartRef.current.x;
-              const nextY = e.clientY - panStartRef.current.y;
-              if (
-                Math.abs(nextX - panOffset.x) > 2 ||
-                Math.abs(nextY - panOffset.y) > 2
-              ) {
-                movedDuringPanRef.current = true;
-                suppressNextClickRef.current = true;
-              }
-              setPanOffset({ x: nextX, y: nextY });
-            }}
-            onPointerUp={(e) => {
-              if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                e.currentTarget.releasePointerCapture(e.pointerId);
-              }
-              setIsPanning(false);
-            }}
-            onPointerCancel={() => {
-              setIsPanning(false);
-            }}
-            onClick={(e) => {
-              e.stopPropagation();
-              if (suppressNextClickRef.current) {
-                suppressNextClickRef.current = false;
-                movedDuringPanRef.current = false;
-              }
-            }}
-            onWheel={(e) => {
-              e.stopPropagation();
-              const delta = e.deltaY < 0 ? 0.2 : -0.2;
-              setZoomLevel((z) => {
-                const next = Math.max(
-                  0.5,
-                  Math.min(4, Number((z + delta).toFixed(2))),
-                );
-                if (next <= 1) setPanOffset({ x: 0, y: 0 });
-                return next;
-              });
-            }}
-            className={`flex-1 min-h-0 w-full overflow-hidden p-6 flex items-center justify-center touch-none ${
-              zoomLevel > 1
-                ? isPanning
-                  ? "cursor-grabbing"
-                  : "cursor-grab"
-                : "cursor-default"
-            }`}
-          >
-            {activeLightboxAttachment.previewUrl ? (
-              <img
-                src={activeLightboxAttachment.previewUrl}
-                alt={activeLightboxAttachment.name}
-                draggable={false}
-                onDragStart={(e) => e.preventDefault()}
-                onClick={(e) => e.stopPropagation()}
-                style={{
-                  transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomLevel})`,
-                  transformOrigin: "center center",
-                }}
-                className="h-full w-full object-contain transition-transform duration-75 ease-out rounded-lg shadow-2xl"
-              />
-            ) : (
-              <div className="text-xs font-mono text-theme-muted">
-                Preview unavailable
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      <ImageLightboxModal
+        attachment={activeLightboxAttachment}
+        onClose={() => setLightboxAttachmentId(null)}
+      />
     </>
   );
 };

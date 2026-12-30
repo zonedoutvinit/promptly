@@ -3,17 +3,17 @@ import {
   getImageDimensions,
   toAttachmentMeta,
 } from "@renderer/utils/chatHelpers";
+import {
+  deleteImageAttachmentFromDB,
+  getImageAttachmentsBySession,
+  saveImageAttachment,
+} from "@renderer/utils/db";
 import type {
   AppSlice,
   ChatState,
   ImageAttachment,
   SessionImageAttachmentMeta,
 } from "../types";
-import {
-  deleteImageAttachmentFromDB,
-  getImageAttachmentsBySession,
-  saveImageAttachment,
-} from "@renderer/utils/db";
 
 export type AttachmentsSlice = Pick<
   ChatState,

@@ -16,7 +16,12 @@ import {
   runSandboxWithSelfCorrection,
 } from "@renderer/utils/sandboxRetryLoop";
 import { computeLineDiff } from "@renderer/utils/streamSanitizers";
-import { normalizeWorkspaceLanguage } from "@renderer/utils/workspaceHelpers";
+import {
+  buildWorkspacePreviewSrcDoc,
+  normalizeWorkspaceLanguage,
+  PREVIEWABLE_WORKSPACE_LANGUAGES,
+  WORKSPACE_LANGUAGE_OPTIONS,
+} from "@renderer/utils/workspaceHelpers";
 import {
   Check,
   Columns2,
@@ -33,49 +38,12 @@ import {
 } from "lucide-react";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 
-const LANGUAGE_OPTIONS: [WorkspaceLanguage, string][] = [
-  ["markdown", "Markdown (.md)"],
-  ["python", "Python (.py)"],
-  ["typescript", "TypeScript (.ts)"],
-  ["tsx", "TSX (.tsx)"],
-  ["javascript", "JavaScript (.js)"],
-  ["jsx", "JSX (.jsx)"],
-  ["html", "HTML (.html)"],
-  ["css", "CSS (.css)"],
-  ["json", "JSON (.json)"],
-  ["sql", "SQL (.sql)"],
-  ["bash", "Bash (.sh)"],
-  ["rust", "Rust (.rs)"],
-  ["go", "Go (.go)"],
-];
-
-const PREVIEWABLE_LANGUAGES = new Set<WorkspaceLanguage>([
-  "html",
-  "css",
-  "markdown",
-]);
-
 const btnToggleClass = (active: boolean) =>
   `flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-mono border transition-colors cursor-pointer ${
     active
       ? "bg-theme-accent/15 border-theme-accent/40 text-theme-accent"
       : "bg-theme-panel border-theme-border text-theme-muted hover:text-theme-text"
   }`;
-
-function buildPreviewSrcDoc(
-  language: WorkspaceLanguage,
-  content: string,
-): string {
-  if (language === "html") return content;
-  if (language === "css") {
-    return `<!doctype html><html><head><style>${content}</style></head><body><div class="preview-box">CSS Preview Surface</div></body></html>`;
-  }
-  const escaped = content
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-  return `<!doctype html><html><head><style>body{font-family:system-ui,sans-serif;padding:16px;line-height:1.5;color:#e5e7eb;background:#111827;}pre{white-space:pre-wrap;word-break:break-word;}</style></head><body><pre>${escaped}</pre></body></html>`;
-}
 
 export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   sessionId,
@@ -174,7 +142,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
   );
   const executionMode = LANGUAGE_EXECUTION_MODE[currentLanguage];
   const isExecutable = isHostExecutableLanguage(currentLanguage);
-  const supportsPreview = PREVIEWABLE_LANGUAGES.has(currentLanguage);
+  const supportsPreview = PREVIEWABLE_WORKSPACE_LANGUAGES.has(currentLanguage);
   const toolchainInfo = isExecutable
     ? toolchains?.[currentLanguage as SandboxLanguage]
     : undefined;
@@ -570,7 +538,7 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 }
                 className={`${selectClass} text-theme-muted hover:text-theme-text`}
               >
-                {LANGUAGE_OPTIONS.map(([val, label]) => (
+                {WORKSPACE_LANGUAGE_OPTIONS.map(([val, label]) => (
                   <option key={val} value={val} className="bg-theme-bg">
                     {label}
                   </option>
@@ -936,7 +904,10 @@ export const WorkspaceCanvas: React.FC<WorkspaceCanvasProps> = ({
                 <iframe
                   title="Workspace Preview"
                   sandbox=""
-                  srcDoc={buildPreviewSrcDoc(currentLanguage, draftContent)}
+                  srcDoc={buildWorkspacePreviewSrcDoc(
+                    currentLanguage,
+                    draftContent,
+                  )}
                   className="flex-1 w-full bg-white"
                 />
               )}

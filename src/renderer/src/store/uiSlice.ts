@@ -1,15 +1,11 @@
 //src/renderer/src/store/uiSlice.ts
 import type {
-  ChatState,
-  SystemProfile,
-  SearchStatus,
   AppSlice,
+  ChatState,
+  SearchStatus,
+  SystemProfile,
 } from "../types";
-import {
-  DEFAULT_PERSONAS,
-  getInitialPersonas,
-  getInitialTheme,
-} from "./defaults";
+import { getInitialPersonas, getInitialTheme } from "./defaults";
 
 export type UiSlice = Pick<
   ChatState,

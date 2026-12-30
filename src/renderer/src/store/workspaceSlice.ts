@@ -1,23 +1,23 @@
 //src/renderer/src/store/workspaceSlice.ts
+import { indexRagDocument } from "@renderer/rag/retriever";
 import {
   deleteArtifactFromDB,
   deleteRagDocumentFromDB,
   getArtifactsBySession,
   saveArtifact,
 } from "@renderer/utils/db";
+import { stripHallucinatedArtifactTags } from "@renderer/utils/streamSanitizers";
+import {
+  applySearchReplacePatch,
+  getExtensionForLanguage,
+  WORKSPACE_SYSTEM_DIRECTIVE,
+} from "@renderer/utils/workspaceHelpers";
 import type {
   AppSlice,
   ArtifactVersion,
   ChatState,
   WorkspaceArtifact,
 } from "../types";
-import { indexRagDocument } from "@renderer/rag/retriever";
-import {
-  applySearchReplacePatch,
-  getExtensionForLanguage,
-  WORKSPACE_SYSTEM_DIRECTIVE,
-} from "@renderer/utils/workspaceHelpers";
-import { stripHallucinatedArtifactTags } from "@renderer/utils/streamSanitizers";
 
 export type WorkspaceSlice = Pick<
   ChatState,

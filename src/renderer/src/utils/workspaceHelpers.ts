@@ -170,3 +170,40 @@ export const getExtensionForLanguage = (lang: string): string => {
       return "md";
   }
 };
+
+export const WORKSPACE_LANGUAGE_OPTIONS: [WorkspaceLanguage, string][] = [
+  ["markdown", "Markdown (.md)"],
+  ["python", "Python (.py)"],
+  ["typescript", "TypeScript (.ts)"],
+  ["tsx", "TSX (.tsx)"],
+  ["javascript", "JavaScript (.js)"],
+  ["jsx", "JSX (.jsx)"],
+  ["html", "HTML (.html)"],
+  ["css", "CSS (.css)"],
+  ["json", "JSON (.json)"],
+  ["sql", "SQL (.sql)"],
+  ["bash", "Bash (.sh)"],
+  ["rust", "Rust (.rs)"],
+  ["go", "Go (.go)"],
+];
+
+export const PREVIEWABLE_WORKSPACE_LANGUAGES = new Set<WorkspaceLanguage>([
+  "html",
+  "css",
+  "markdown",
+]);
+
+export function buildWorkspacePreviewSrcDoc(
+  language: WorkspaceLanguage,
+  content: string,
+): string {
+  if (language === "html") return content;
+  if (language === "css") {
+    return `<!doctype html><html><head><style>${content}</style></head><body><div class="preview-box">CSS Preview Surface</div></body></html>`;
+  }
+  const escaped = content
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+  return `<!doctype html><html><head><style>body{font-family:system-ui,sans-serif;padding:16px;line-height:1.5;color:#e5e7eb;background:#111827;}pre{white-space:pre-wrap;word-break:break-word;}</style></head><body><pre>${escaped}</pre></body></html>`;
+}

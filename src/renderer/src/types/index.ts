@@ -2,6 +2,7 @@
 import { NormalizedDocument, PreprocessTrigger } from "@preprocessing/types";
 import React from "react";
 import { StateCreator } from "zustand";
+import { SandboxExecutionMode } from "../../../shared/types";
 
 export interface ChatState {
   sessions: ChatSession[];
@@ -140,6 +141,11 @@ export interface ImageAttachment {
   createdAt: number;
 }
 
+export interface ImageLightboxModalProps {
+  attachment: SessionImageAttachmentMeta | null;
+  onClose: () => void;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant" | "system";
   content: string;
@@ -250,6 +256,11 @@ export interface MediaModalsProps {
   onDismissPendingModal: () => void;
   onChoosePendingCanvas: () => void;
   onChoosePendingPrompt: () => void;
+}
+
+export interface CodeBlockProps {
+  className?: string;
+  children?: React.ReactNode;
 }
 
 // ============================================================================
@@ -586,7 +597,7 @@ export type {
 
 export const LANGUAGE_EXECUTION_MODE: Record<
   WorkspaceLanguage,
-  import("../../../shared/types").SandboxExecutionMode
+  SandboxExecutionMode
 > = {
   python: "executable",
   javascript: "executable",

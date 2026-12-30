@@ -1,5 +1,7 @@
 //src/renderer/src/store/providersSlice.ts
+import { inferFallbackCapabilities } from "@renderer/service/inference";
 import { decryptKey, encryptKey } from "@renderer/utils/crypto";
+import { saveSession } from "@renderer/utils/db";
 import type {
   AppSlice,
   ChatState,
@@ -8,8 +10,6 @@ import type {
   ProviderType,
 } from "../types";
 import { getInitialSettings } from "./defaults";
-import { inferFallbackCapabilities } from "@renderer/service/inference";
-import { saveSession } from "@renderer/utils/db";
 
 export type ProvidersSlice = Pick<
   ChatState,
