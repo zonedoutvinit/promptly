@@ -1,5 +1,11 @@
 //src/renderer/src/utils/workspaceHelpers.ts
-import { WorkspaceLanguage } from "@renderer/types";
+import {
+  ArtifactVersion,
+  CitedRange,
+  NumberedDiffLine,
+  WorkspaceLanguage,
+} from "@renderer/types";
+import { computeLineDiff } from "./streamSanitizers";
 
 export const WORKSPACE_SYSTEM_DIRECTIVE = `You are in Workspace Mode. Put file code/text inside XML tags, and put only a 1-sentence note outside.
 
@@ -206,4 +212,62 @@ export function buildWorkspacePreviewSrcDoc(
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
   return `<!doctype html><html><head><style>body{font-family:system-ui,sans-serif;padding:16px;line-height:1.5;color:#e5e7eb;background:#111827;}pre{white-space:pre-wrap;word-break:break-word;}</style></head><body><pre>${escaped}</pre></body></html>`;
+}
+
+export function computeCitedRange(
+  content: string,
+  highlightedCitation: { artifactId: string; text: string } | null,
+  activeArtifactId: string | undefined,
+): CitedRange | null {
+  if (
+    !highlightedCitation ||
+    !activeArtifactId ||
+    highlightedCitation.artifactId !== activeArtifactId ||
+    !content
+  ) {
+    return null;
+  }
+
+  const needle = highlightedCitation.text.trim();
+  if (!needle) return null;
+
+  let idx = content.indexOf(needle);
+  let matchLen = needle.length;
+
+  if (idx === -1) {
+    const firstLine = needle
+      .split("\n")
+      .map((l) => l.trim())
+      .find(Boolean);
+    if (firstLine) {
+      idx = content.indexOf(firstLine);
+      matchLen = firstLine.length;
+    }
+  }
+
+  if (idx === -1) return null;
+
+  const startLine = content.slice(0, idx).split("\n").length;
+  const endLine =
+    startLine + content.slice(idx, idx + matchLen).split("\n").length - 1;
+
+  return { startLine, endLine, startChar: idx, endChar: idx + matchLen };
+}
+
+export function buildNumberedDiffLines(
+  versions: ArtifactVersion[],
+  currentVersion: number,
+  currentContent: string,
+): NumberedDiffLine[] {
+  if (versions.length < 2) return [];
+  const idx = versions.findIndex((v) => v.version === currentVersion);
+  const prev = versions[idx > 0 ? idx - 1 : 0];
+
+  let oldLine = 1;
+  let newLine = 1;
+  return computeLineDiff(prev.content, currentContent).map((line) => ({
+    ...line,
+    oldNum: line.type === "added" ? null : oldLine++,
+    newNum: line.type === "removed" ? null : newLine++,
+  }));
 }

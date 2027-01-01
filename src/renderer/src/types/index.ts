@@ -2,7 +2,11 @@
 import { NormalizedDocument, PreprocessTrigger } from "@preprocessing/types";
 import React from "react";
 import { StateCreator } from "zustand";
-import { SandboxExecutionMode } from "../../../shared/types";
+import {
+  SandboxExecutionMode,
+  SandboxRunResult,
+  SandboxToolchainInfo,
+} from "../../../shared/types";
 
 export interface ChatState {
   sessions: ChatSession[];
@@ -348,6 +352,126 @@ export interface WorkspacePayloadContext {
     endLine: number;
     selectedText: string;
   } | null;
+}
+
+export interface CitedRange {
+  startLine: number;
+  endLine: number;
+  startChar: number;
+  endChar: number;
+}
+
+export interface NumberedDiffLine {
+  type: "unchanged" | "added" | "removed";
+  text: string;
+  oldNum: number | null;
+  newNum: number | null;
+}
+
+export interface WorkspaceOutputDrawerProps {
+  outputTab: "console" | "preview";
+  currentLanguage: WorkspaceLanguage;
+  content: string;
+  supportsPreview: boolean;
+  runResult: SandboxRunResult | null;
+  retryStatus: string | null;
+  onClose: () => void;
+}
+
+export interface WorkspaceEditorPaneProps {
+  editorScrollRef: React.RefObject<HTMLDivElement | null>;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  showDiff: boolean;
+  diffLines: NumberedDiffLine[];
+  lineCount: number;
+  draftContent: string;
+  citedRange: CitedRange | null;
+  disabled: boolean;
+  highlightedCitation: {
+    artifactId: string;
+    citationIndex: number;
+    score: number;
+  } | null;
+  selection: SelectionRange | null;
+  onClearHighlightedCitation?: () => void;
+  onClearSelection: () => void;
+  onDraftChange: (value: string) => void;
+  onSelectText: () => void;
+}
+
+export interface WorkspaceToolbarProps {
+  activeArtifact: WorkspaceArtifact | null;
+  effectiveDraft: LiveCanvasDraft | null;
+  isStreaming: boolean;
+  isDirty: boolean;
+  showDiff: boolean;
+  copied: boolean;
+  isEditingTitle: boolean;
+  titleInput: string;
+  currentLanguage: WorkspaceLanguage;
+  modeLabel: string;
+  modeTitle?: string;
+  isExecutable: boolean;
+  hasFixHandler: boolean;
+  autoFixEnabled: boolean;
+  supportsPreview: boolean;
+  hasRunResult: boolean;
+  outputTab: "none" | "console" | "preview";
+  activeRunId: string | null;
+  toolchainInfo?: SandboxToolchainInfo;
+  extraToolbarActions?: React.ReactNode;
+  onStartEditTitle: () => void;
+  onTitleInputChange: (value: string) => void;
+  onTitleCommit: () => void;
+  onLanguageChange: (lang: WorkspaceLanguage) => void;
+  onVersionChange: (version: number) => void;
+  onRunOrStop: () => void;
+  onToggleAutoFix: () => void;
+  onToggleTab: (tab: "console" | "preview") => void;
+  onToggleDiff: () => void;
+  onSaveVersion: () => void;
+  onCopy: () => void;
+}
+
+export interface WorkspaceTabBarProps {
+  artifacts: WorkspaceArtifact[];
+  activeArtifactId: string | undefined;
+  isDirty: boolean;
+  onSelectArtifact: (id: string) => void;
+  onDeleteArtifact: (id: string) => void;
+  onCreateBlankFile: () => void;
+  onCloseWorkspace: () => void;
+}
+
+export interface WorkspaceOutputDrawerProps {
+  outputTab: "console" | "preview";
+  currentLanguage: WorkspaceLanguage;
+  content: string;
+  supportsPreview: boolean;
+  runResult: SandboxRunResult | null;
+  retryStatus: string | null;
+  onClose: () => void;
+  onExpandedChange?: (expanded: boolean) => void;
+}
+
+export interface UseWorkspaceSandboxParams {
+  sessionId: string;
+  currentLanguage: WorkspaceLanguage;
+  isExecutable: boolean;
+  isStreaming: boolean;
+  hasLiveDraft: boolean;
+  draftContent: string;
+  onDraftContentChange: (next: string) => void;
+  onCommitVersion: (
+    content: string,
+    source: ArtifactVersion["source"],
+    summary: string,
+  ) => void;
+  onOpenConsole: () => void;
+  onRequestSandboxFix?: (
+    prompt: string,
+    signal?: AbortSignal,
+  ) => Promise<string | null>;
 }
 
 // ============================================================================
